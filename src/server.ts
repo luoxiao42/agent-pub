@@ -29,6 +29,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run, version } from "./cli.ts";
+import { spawnSync } from "node:child_process";
 import { createRoom, Table, type Room } from "./room.ts";
 
 const port = Number(process.env.PORT || 3210),
@@ -56,6 +57,24 @@ const versions: Record<string, string | null> = {
   Grok: version("Grok"),
   Gemini: version("Gemini"),
 };
+const desktop = process.env.AGENT_PUB_DESKTOP;
+// Finder does not load shell profiles. Only import this single opt-in value.
+if (desktop === "zsh" && !process.env.DEEPSEEK_API_KEY) {
+  const result = spawnSync(
+    "/bin/zsh",
+    ["-lic", 'print -rn -- "$DEEPSEEK_API_KEY" >&3'],
+    {
+      cwd: homedir(),
+      timeout: 5000,
+      killSignal: "SIGKILL",
+      stdio: ["ignore", "ignore", "ignore", "pipe"],
+      maxBuffer: 8192,
+    },
+  );
+  const key = result.output?.[3]?.toString().trim();
+  if (result.status === 0 && key && /^[!-~]{1,4096}$/.test(key))
+    process.env.DEEPSEEK_API_KEY = key;
+}
 const providers = new Providers(dir, db);
 function register(p: Provider) {
   const alias = p.name === "DeepSeek" ? "大肥鱼" : p.name;
@@ -533,19 +552,26 @@ const server = createServer((req, res) => {
   if (req.url === "/providers") return void manage(req, res);
   handle(req, res);
 });
-server.listen(port, "127.0.0.1", () =>
-  console.log("Agent Pub → http://" + host, versions),
-);
-for (const sig of ["SIGINT", "SIGTERM"])
-  process.on(sig, () => {
-    for (const t of rooms.values())
-      if (t.r.work?.status === "running") jobs.get(t.r.id)!.pause();
-      else if (["busy", "wait"].includes(t.r.phase))
-        t.pause("服务停止，已暂停");
-    for (const c of clients.keys()) c.end();
-    mobile?.close();
-    server.close();
-    // An EventSource reconnect can arrive as the last stream is ending.
-    setTimeout(() => server.closeAllConnections(), 1000).unref();
-    db.close();
-  });
+server.listen(port, "127.0.0.1", () => {
+  console.log("Agent Pub → http://" + host);
+  if (desktop) {
+    process.stdin.once("end", shutdown);
+    process.stdin.resume();
+  }
+});
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  if (desktop) process.stdin.destroy();
+  for (const t of rooms.values())
+    if (t.r.work?.status === "running") jobs.get(t.r.id)!.pause();
+    else if (["busy", "wait"].includes(t.r.phase)) t.pause("服务停止，已暂停");
+  for (const c of clients.keys()) c.end();
+  mobile?.close();
+  server.close();
+  // An EventSource reconnect can arrive as the last stream is ending.
+  setTimeout(() => server.closeAllConnections(), 1000).unref();
+  db.close();
+}
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, shutdown);

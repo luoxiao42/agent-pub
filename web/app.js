@@ -156,7 +156,16 @@ function render() {
     }),
   );
   $("#title").textContent = r.title;
-  const key = id + "/" + r.posts.length + "/" + r.since + "/" + working(r);
+  const key =
+    id +
+    "/" +
+    r.posts.length +
+    "/" +
+    r.since +
+    "/" +
+    working(r) +
+    "/" +
+    r.members.join(",");
   const scroll = $("section");
   const follow =
     !signature.startsWith(id + "/") ||
@@ -167,11 +176,25 @@ function render() {
     feed.replaceChildren();
     if (!r.posts.length) {
       feed.append($("template").content.cloneNode(true));
-      for (const b of document.querySelectorAll("#ideas button"))
-        b.onclick = () => {
-          input.value = b.textContent;
-          input.focus();
-        };
+      if (!r.members.some((a) => snapshot.versions[a])) {
+        const title = feed.querySelector("h1");
+        title.textContent = "先请一位 AI 入座吧";
+        const local = location.protocol === "http:";
+        title.nextElementSibling.textContent = local
+          ? "有 API Key 就能直接添加成员。已安装并登录 CLI？退出 Agent Pub 后重新打开即可检测。"
+          : "请先在电脑上配置成员。";
+        const ideas = $("#ideas");
+        ideas.replaceChildren();
+        if (local)
+          ideas.append(btn("＋ 添加 API 成员", () => $("#api").click()));
+        if (Object.values(snapshot.versions).some(Boolean))
+          ideas.append(btn("选择已有成员", settings));
+      } else
+        for (const b of document.querySelectorAll("#ideas button"))
+          b.onclick = () => {
+            input.value = b.textContent;
+            input.focus();
+          };
     }
     for (const [index, post] of r.posts.entries()) {
       const msg = el("div", "", "msg"),

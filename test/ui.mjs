@@ -430,3 +430,50 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test(
+  "Mac launcher pipe and first launch without CLI accounts",
+  { timeout: 20000 },
+  async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "pub-first-"));
+    const port = String(50000 + Math.floor(Math.random() * 5000));
+    const missing = join(home, "missing");
+    const server = spawn(process.execPath, ["src/server.ts"], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: home,
+        AGENT_PUB_HOME: home,
+        PORT: port,
+        AGENT_PUB_DESKTOP: "app",
+        CODEX_BIN: missing,
+        GROK_BIN: missing,
+        AGY_BIN: missing,
+      },
+    });
+    t.after(() => {
+      if (server.exitCode === null) server.kill();
+      rmSync(home, { recursive: true, force: true });
+    });
+    const closed = once(server, "exit");
+    await once(server.stdout, "data");
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.goto("http://127.0.0.1:" + port);
+    await page.getByText("先请一位 AI 入座吧").waitFor();
+    await page.click("#ideas button");
+    await page.fill("#apiForm [name=name]", "Demo");
+    await page.fill("#apiForm [name=base]", "http://127.0.0.1:11434/v1");
+    await page.fill("#apiForm [name=model]", "test");
+    await page.click("#addApi");
+    await page.waitForSelector("[data-member=Demo]");
+    await page.click("#apply");
+    await page.waitForSelector("[data-name=Demo]");
+    await page.getByText("来，开桌聊聊").waitFor();
+    server.stdin.end();
+    assert.equal((await closed)[0], 0);
+  },
+);
