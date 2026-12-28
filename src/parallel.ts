@@ -1,0 +1,207 @@
+import { bubbles, choose, type Bubble } from "./free.ts";
+import type { Evidence } from "./research.ts";
+import { mentions, type Table } from "./room.ts";
+
+type Task = {
+  who: string;
+  seen: number;
+  evidence?: Evidence;
+  controller: AbortController;
+  ready?: number;
+  parts: Bubble[];
+  timer?: NodeJS.Timeout;
+  human?: boolean;
+  sent: number;
+  error?: string;
+};
+
+// Only the names of participants are public. Unsent text stays in memory.
+export class Parallel {
+  table: Table;
+  tasks = new Map<string, Task>();
+  attempted = new Map<string, number>();
+  failed = new Set<string>();
+  errors: string[] = [];
+  order = 0;
+  constructor(table: Table) {
+    this.table = table;
+  }
+  get r() {
+    return this.table.r;
+  }
+  clear() {
+    for (const task of this.tasks.values()) this.drop(task);
+    this.r.active = [];
+    this.attempted.clear();
+    this.failed.clear();
+    this.errors = [];
+  }
+  drop(task: Task) {
+    this.tasks.delete(task.who);
+    clearTimeout(task.timer);
+    delete this.r.sessions[task.who];
+    task.controller.abort();
+  }
+  pause() {
+    for (const task of this.tasks.values()) clearTimeout(task.timer);
+  }
+  resume() {
+    const r = this.r;
+    r.phase = "busy";
+    r.note = "";
+    const ready = [...this.tasks.values()]
+      .filter((t) => t.ready)
+      .sort((a, b) => a.ready! - b.ready!);
+    for (const task of ready) {
+      if (!this.current(task)) break;
+      if (task.sent) this.later(task);
+      else this.emit(task);
+    }
+    if (this.tasks.size) this.sync();
+  }
+  skip() {
+    const task = this.tasks.get(this.r.next);
+    if (!task) return;
+    this.drop(task);
+    this.failed.add(task.who);
+    this.r.left--;
+    this.advance();
+  }
+  current(task: Task) {
+    return this.tasks.get(task.who) === task;
+  }
+  sync() {
+    const r = this.r;
+    r.active = [...this.tasks.keys()];
+    r.next = r.active[0] ?? r.next;
+    r.burst = [...this.tasks.values()].some((t) => t.sent > 0);
+    this.table.save();
+  }
+  begin(targets: string[], all: boolean) {
+    const r = this.r;
+    r.phase = "busy";
+    r.note = "";
+    r.until = 0;
+    r.queue = [];
+    const width = Math.min(
+      r.left,
+      all ? r.members.length : Math.max(3, targets.length),
+    );
+    for (const who of targets) this.launch(who);
+    while (this.tasks.size < width) {
+      if (!this.pick([])) break;
+    }
+    if (!this.tasks.size) return this.table.end("大家都在潜水，试试 @ 点名");
+    this.sync();
+  }
+  pick(tags: string[]) {
+    const r = this.r;
+    if (r.left <= this.tasks.size || r.phase === "paused") return false;
+    const last = r.posts.at(-1)!;
+    const members = r.members.filter(
+      (a) =>
+        a !== last.who &&
+        !this.tasks.has(a) &&
+        !this.failed.has(a) &&
+        this.attempted.get(a) !== r.posts.length,
+    );
+    const who = choose({ ...r, members }, tags, this.table.random);
+    if (!who) return false;
+    this.launch(who);
+    return true;
+  }
+  launch(who: string) {
+    const task: Task = {
+      who,
+      seen: this.r.posts.length,
+      controller: new AbortController(),
+      parts: [],
+      sent: 0,
+    };
+    this.tasks.set(who, task);
+    // Register the whole opening set before a runner can throw synchronously.
+    queueMicrotask(() => {
+      if (this.current(task)) void this.think(task);
+    });
+  }
+  async think(task: Task) {
+    const { who, controller } = task;
+    const { r, table } = this;
+    // Other completions may have posted since this task was scheduled.
+    const seen = (task.seen = r.posts.length);
+    this.attempted.set(who, seen);
+    try {
+      const reply = await table.chat(who, controller.signal);
+      task.evidence = reply.evidence;
+      if (!this.current(task)) return;
+      const raw = reply.text.trim();
+      task.parts = bubbles(r, raw, seen);
+      task.human = raw.startsWith("[NEED_HUMAN]");
+      if (task.human)
+        task.parts = [
+          { text: task.parts.map((p) => p.text).join("\n") || "请群主决定" },
+        ];
+      // Anything published during inference is still unread on the next call.
+      if (reply.id && !r.web) r.sessions[who] = { id: reply.id, read: seen };
+    } catch (err) {
+      if (!this.current(task)) return;
+      task.error = err instanceof Error ? err.message : "调用失败";
+    }
+    task.ready = ++this.order;
+    if (r.phase !== "paused") this.emit(task);
+  }
+  later(task: Task) {
+    task.timer = setTimeout(() => this.emit(task), this.table.bubbleDelay());
+  }
+  emit(task: Task) {
+    if (!this.current(task) || this.r.phase === "paused") return;
+    const { who, seen } = task,
+      r = this.r;
+    const part = task.parts.shift();
+    if (!part) {
+      delete r.sessions[who];
+      if (task.error) {
+        this.failed.add(who);
+        this.errors.push(who + " · " + task.error);
+      }
+    } else {
+      if (!task.sent && r.posts.length > seen) part.quote ??= seen - 1;
+      if (r.posts.at(-1)?.who === who && r.posts.at(-1)?.text === part.text)
+        return this.table.end("发言重复，本轮结束");
+      r.posts.push({
+        ...part,
+        ...(!task.sent && task.evidence ? { evidence: task.evidence } : {}),
+        who,
+        time: Date.now(),
+        name: r.profiles[who].alias,
+        role: r.profiles[who].role,
+      });
+      task.sent++;
+      if (task.human) return this.table.end("等待你决定");
+      if (task.parts.length) this.later(task);
+    }
+    if (!task.parts.length) {
+      this.tasks.delete(who);
+      r.left--;
+    }
+    // Start a listener on the first bubble, without waiting for the rest.
+    const tags = part ? mentions(r, part.text) : [];
+    if (
+      part &&
+      (task.sent === 1 || tags.length) &&
+      [...this.tasks.values()].filter((t) => !t.ready).length < 3
+    )
+      this.pick(tags);
+    this.advance();
+  }
+  advance() {
+    const r = this.r;
+    if (!this.tasks.size && !this.pick([])) {
+      return this.table.end(
+        this.errors.join(" · ") ||
+          (r.left ? "大家暂时聊完了" : "自由群聊已达本轮上限"),
+      );
+    }
+    this.sync();
+  }
+}

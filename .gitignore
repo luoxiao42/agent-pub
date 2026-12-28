@@ -1,0 +1,31 @@
+# Local state, test runs and private workspace
+.scratch/
+.agent-pub/
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+.DS_Store
+*.log
+*.sqlite*
+*.db
+*.db-*
+providers.json*
+portraits.png
+.env*
+.npmrc
+
+# Keys, certificates and exports
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.zip
+agent-pub-*.txt
+*-全文对比.html
+*-定稿*.md
+*-逐条对比原稿.md
+*-分工与工作记录.md
+*-开发提示词.md

@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Pub 1.0 · 本地圆桌</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/review.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <aside>
+      <h2>
+        <svg width="33" height="32" viewBox="0 0 36 34">
+          <path
+            fill="#332d28"
+            d="M1 12Q1 2 11 2H22Q32 2 32 12V16Q32 25 22 25H16L7 32V24Q1 23 1 16Z"
+          />
+          <circle fill="white" cx="11" cy="14" r="2.5" />
+          <circle fill="#ff9762" cx="21" cy="14" r="2.5" /></svg
+        >Agent Pub <small>1.0</small>
+      </h2>
+      <button id="new">＋　新话题</button>
+      <div id="modes" hidden>
+        <button id="round">圆桌讨论</button><button id="edit">协作改稿</button
+        ><button id="solutions">找方案</button>
+      </div>
+      <small>讨论记录</small>
+      <nav></nav>
+      <div id="people"></div>
+      <div class="links">
+        <button id="api">＋ API 成员</button
+        ><button id="mobile">手机连接</button>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <button id="menu" aria-label="打开侧栏">☰</button
+        ><strong id="title"></strong><span id="online">连接中</span
+        ><button id="showDesk" hidden>工作区</button
+        ><button id="summary">小结</button><button id="settings">群设置</button
+        ><button id="more" aria-label="更多操作">•••</button>
+      </header>
+      <section><article></article></section>
+      <footer>
+        <button id="latest" hidden>↓ 新消息</button>
+        <div id="state" role="status"></div>
+        <form>
+          <div id="quote"></div>
+          <textarea
+            maxlength="3000"
+            rows="2"
+            placeholder="抛出一个话题，或用 @ 指定谁先说…"
+            aria-label="群消息"
+          ></textarea>
+          <div class="bar">
+            <div id="mentions"></div>
+            <select id="budget" aria-label="聊天模式与发言上限">
+              <option value="free">自由群聊</option>
+              <option value="group" selected>群聊一轮</option>
+              <option value="0">只记录</option>
+              <option value="1">只答一次</option>
+              <option value="2">2 次发言</option>
+              <option value="3">3 次发言</option>
+              <option value="4">4 次发言</option>
+              <option value="6">6 次发言</option>
+              <option value="10">10 次发言</option>
+            </select>
+            <button id="send" aria-label="发送">↑</button>
+          </div>
+        </form>
+        <p>
+          <label
+            id="chatLookup"
+            hidden
+            title="允许成员本轮按需搜索公开网页，检索可能产生费用"
+            ><input type="checkbox" id="chatWeb" /> 本轮联网</label
+          >
+          <span id="hint">不点名全员各答一次，@ 谁就谁答</span> ·
+          <button id="shortcut" type="button">回车发送</button>
+        </p>
+      </footer>
+    </main>
+    <div id="desk" hidden>
+      <div class="deskHead">
+        <div class="deskLine">
+          <small id="deskKind"></small><button id="wideDesk">展开</button
+          ><button id="hideDesk" aria-label="收起工作区">收起 →</button>
+        </div>
+        <h3 id="docTitle"></h3>
+        <div id="stages"></div>
+        <div id="assignments"></div>
+        <small id="progress"></small>
+      </div>
+      <div class="deskLine" id="docTools">
+        <select id="viewDoc" aria-label="查看文稿和记录"></select>
+        <button id="copyDoc">复制</button><button id="saveDoc">下载</button>
+      </div>
+      <div id="reviewTools" hidden></div>
+      <div id="paper"></div>
+      <div id="docActions"></div>
+    </div>
+    <dialog id="jury">
+      <div class="deskLine">
+        <h3>独立终审</h3>
+        <button class="close">关闭</button>
+      </div>
+      <p>
+        同一评审读两次，随机排列
+        A、B，再交换顺序。每次使用新会话，隐藏版本身份、分工、讨论和修改理由。两次评完才揭晓。
+      </p>
+      <label>原稿对比<select id="candidate"></select></label>
+      <label>选择评审<select id="judge"></select></label>
+      <p>
+        建议选未参与改稿的成员。曾参与者会用全新上下文。两次都会将两篇全文发给所选服务商，API
+        可能计费。结果单独保存，不改动稿件。
+      </p>
+      <button id="runBlind">开始盲评 · 2 次调用</button>
+    </dialog>
+    <dialog id="brief">
+      <div class="deskLine">
+        <h3 id="kind"></h3>
+        <button class="close">关闭</button>
+      </div>
+      <label
+        >标题<input
+          id="workTitle"
+          maxlength="80"
+          placeholder="留空时从正文或目标提取"
+      /></label>
+      <label
+        >目标与不能改的地方<textarea
+          id="goal"
+          maxlength="2000"
+          rows="3"
+        ></textarea>
+      </label>
+      <div class="deskLine">
+        <b id="sourceLabel"></b
+        ><label id="loadFile"
+          >导入 TXT / MD<input
+            id="sourceFile"
+            type="file"
+            accept=".txt,.md,.markdown"
+            hidden
+        /></label>
+      </div>
+      <div id="researchBox" hidden>
+        <label
+          ><input type="checkbox" id="researchWeb" /> 成员自主联网检索</label
+        >
+        <small id="researchNote"></small>
+      </div>
+      <details id="searchBox" hidden>
+        <summary>补充资料 · 手动搜索</summary>
+        <div class="deskLine">
+          <input
+            type="search"
+            id="keywords"
+            maxlength="200"
+            placeholder="只发送这里的关键词"
+            aria-label="搜索关键词"
+          /><button id="lookup">搜索</button>
+        </div>
+        <small id="lookupNote" role="status"></small>
+      </details>
+      <textarea
+        id="source"
+        rows="5"
+        aria-label="参考原文"
+        placeholder="直接粘贴，或选取本地文件"
+      ></textarea>
+      <div class="deskLine">
+        <small id="sourceCount"></small
+        ><label><input type="checkbox" id="include" /> 带上前序讨论</label>
+      </div>
+      <textarea
+        id="background"
+        aria-label="前序讨论"
+        maxlength="8000"
+        rows="3"
+        hidden
+      ></textarea>
+      <div class="deskLine">
+        <label id="leaderLabel">负责人</label
+        ><select id="leader" aria-label="负责人"></select>
+        <select id="passes" aria-label="合稿上限">
+          <option value="1">合稿 1 轮</option>
+          <option value="2" selected>退修时再改 1 轮</option>
+        </select>
+      </div>
+      <div id="seats"></div>
+      <p id="estimate"></p>
+      <small
+        >开始后会新建独立话题。完整材料将发送给勾选成员的服务商，API
+        可能计费。原文件保持不变。</small
+      >
+      <button id="runWork">开始</button>
+    </dialog>
+    <template>
+      <div class="welcome">
+        <svg viewBox="0 0 224 120" width="206" aria-hidden="true">
+          <g
+            stroke="#302b28"
+            stroke-width="3.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              fill="#a9b6fa"
+              d="M22 57Q22 23 67 21Q110 19 112 55Q116 89 75 94L46 108L48 91Q22 83 22 57Z"
+            />
+            <path
+              fill="#ffac76"
+              d="M109 69Q107 36 155 36Q199 36 201 69Q202 92 179 98L181 112L157 101Q112 103 109 69Z"
+            />
+            <path
+              fill="none"
+              d="M69 51v8m15-8v8m55 6v7m14-7v7M67 70q10 9 19-1m50 11q9 8 18 0M116 20l-1-12m12 16 9-10M11 36l-7-6m205 14 8-5"
+            />
+          </g>
+        </svg>
+        <h1>来，开桌聊聊</h1>
+        <div>聊个话题，推敲一篇文章，或一起找个办法。</div>
+        <div id="ideas">
+          <button>如果每天只工作 3 小时，社会会怎样？</button
+          ><button>凌晨两点谁把群名改成了「附近哪家烧烤还开着」？</button
+          ><button>一个好产品，应该先做加法还是减法？</button>
+        </div>
+      </div></template
+    >
+    <dialog id="panel">
+      <div class="top">
+        <h3>群设置</h3>
+        <button class="close">关闭</button>
+      </div>
+      <div id="cards"></div>
+      <label class="default"
+        ><input type="checkbox" id="asDefault" />
+        新话题沿用这套人设，不带走群记忆</label
+      >
+      <label
+        >群记忆 · 仅本话题共享<textarea
+          id="memory"
+          rows="4"
+          maxlength="1600"
+          placeholder="例如：叫我掌柜。我们决定用小茶馆做主题。"
+        ></textarea>
+      </label>
+      <p>
+        保存会结束本轮，按新设定重新读取近期发言。每次发言都会带上人设和群记忆。仅勾选的成员参与接力。
+      </p>
+      <div class="top">
+        <button id="forget">清空记忆并重新开始</button
+        ><button id="apply">保存设置</button>
+      </div>
+    </dialog>
+    <dialog id="tools">
+      <div class="top">
+        <h3>话题操作</h3>
+        <button class="close">关闭</button>
+      </div>
+      <div class="actions">
+        <button id="rename">重命名</button><button id="export">导出记录</button
+        ><button id="delete">删除话题</button>
+      </div>
+      <h3>手动邀请嘉宾</h3>
+      <p>
+        未自动连接。你可以复制最近的讨论到嘉宾客户端，核对后把回复贴回来。转入会停止当前接力，不会自动发给下一个模型。
+      </p>
+      <select id="guest">
+        <option>Grok Bot</option>
+        <option>Muse</option></select
+      ><button id="handoff">准备邀请词</button>
+      <textarea id="invitation" rows="5" readonly hidden></textarea>
+      <textarea
+        id="answer"
+        rows="3"
+        maxlength="3000"
+        placeholder="粘贴嘉宾原话"
+      ></textarea
+      ><button id="import">转入群聊</button>
+    </dialog>
+    <dialog id="phone">
+      <div class="top">
+        <h3>手机连接</h3>
+        <button class="close">关闭</button>
+      </div>
+      <p>
+        仅为你自己的设备配对。最多两个浏览器会话，每次有效 24 小时。
+        手机可查看全部普通聊天、调用模型和删除聊天，无法查看改稿与圆桌工作区。
+      </p>
+      <pre></pre>
+      <button id="pair">生成配对码</button
+      ><button id="revoke">撤销全部配对</button>
+    </dialog>
+    <dialog id="providers">
+      <div class="top">
+        <h3>API 成员</h3>
+        <button class="close">关闭</button>
+      </div>
+      <div id="accounts"></div>
+      <h3>添加兼容 Chat Completions 的服务</h3>
+      <form id="apiForm" autocomplete="off">
+        <label
+          >成员名<input
+            name="name"
+            maxlength="14"
+            placeholder="例如 Kimi"
+            required
+        /></label>
+        <label
+          >API 地址<input
+            name="base"
+            type="url"
+            placeholder="https://example.org/v1"
+            required
+        /></label>
+        <label
+          >模型 ID<input name="model" required placeholder="服务商提供的模型名"
+        /></label>
+        <label
+          >API Key<input
+            name="key"
+            type="password"
+            autocomplete="new-password"
+            placeholder="本机免密服务可留空"
+        /></label>
+        <div class="fields">
+          <label>人设<select name="role"></select></label>
+          <label
+            >每日请求数<input
+              type="number"
+              name="daily"
+              value="30"
+              min="1"
+              max="1000"
+              required
+          /></label>
+          <label
+            >上下文字数<input
+              type="number"
+              name="context"
+              value="6000"
+              min="1000"
+              max="18000"
+              required
+          /></label>
+        </div>
+        <p>
+          仅填可信地址。密钥以本机用户可读的明文文件保存。添加后请在群设置勾选成员，发言时会向该服务发送本群的近期内容和群记忆。
+        </p>
+        <button id="addApi">保存并选择群成员</button>
+      </form>
+    </dialog>
+  </body>
+</html>

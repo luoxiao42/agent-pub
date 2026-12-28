@@ -1,0 +1,25 @@
+{
+  "name": "agent-pub-local",
+  "version": "1.0.2",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "description": "Local AI group chat, roundtables, solution comparison, collaborative editing and blind review",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/*.test.ts",
+    "check": "tsc --noEmit && node --check web/app.js && node --check web/review.js",
+    "format": "prettier --write src web test scripts",
+    "test:ui": "node --test test/ui.mjs test/work-ui.mjs",
+    "check:public": "node scripts/check-public.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2"
+  }
+}

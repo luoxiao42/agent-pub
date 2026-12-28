@@ -1,0 +1,187 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setImmediate as tick } from "node:timers/promises";
+import { Table, createRoom, promptFor, mentions, agents } from "../src/room.ts";
+import { validateProfiles } from "../src/profiles.ts";
+import { Limits } from "../src/limits.ts";
+test("multi-mention, alias, reply and member-directed turns", async () => {
+  const r = createRoom("demo", [...agents]);
+  r.profiles.Gemini.alias = "小星";
+  const t = new Table(
+    r,
+    async (who) => ({ id: who, text: who === "Grok" ? "问问 @小星" : "收到" }),
+    () => {},
+  );
+  assert.deepEqual(mentions(r, "a@codex.example 试试 @小星，@Grok！@小星"), [
+    "Gemini",
+    "Grok",
+  ]);
+  t.send("请 @小星 和 @Grok 接力", 3);
+  await tick();
+  await t.start();
+  await t.start();
+  assert.deepEqual(
+    r.posts.map((p) => p.who),
+    ["你", "Gemini", "Grok", "Gemini"],
+  );
+  t.send("再说一遍", 1, 2);
+  await tick();
+  assert.equal(r.posts.at(-1)?.who, "Grok");
+  assert.throws(() => t.send("quote", 1, 500));
+});
+test("pinned room memory, personality, guest attribution, reset boundary", async () => {
+  const r = createRoom("demo");
+  const t = new Table(
+    r,
+    async (who) => ({ id: who, text: "ok" }),
+    () => {},
+  );
+  r.profiles.Codex.style = "用粤语";
+  t.configure(r.members, r.profiles, "称呼群主为掌柜");
+  t.send("秘密旧文", 0, undefined, "Muse");
+  assert.equal(r.posts[0].manual, true);
+  const full = promptFor(r, "Codex");
+  for (const s of ["用粤语", "掌柜", "秘密旧文", "Muse"])
+    assert.ok(full.includes(s));
+  t.configure(r.members, r.profiles, "", true);
+  t.send("新消息", 0);
+  const prompt = promptFor(r, "Codex");
+  assert.ok(
+    !prompt.includes("秘密旧文") &&
+      !prompt.includes("掌柜") &&
+      prompt.includes("用粤语"),
+  );
+  assert.ok(!promptFor(createRoom("other"), "Codex").includes("用粤语"));
+});
+test("aliases cannot impersonate other members", () => {
+  const r = createRoom("demo");
+  r.profiles.Codex.alias = "grok";
+  assert.throws(() => validateProfiles(r.profiles));
+});
+test("single participant never replies to itself; missing member rejected", async () => {
+  const r = createRoom("demo", ["Gemini"]);
+  const t = new Table(
+    r,
+    async (who) => ({ id: who, text: "hi" }),
+    () => {},
+  );
+  assert.throws(() => t.send("@Codex hello", 1));
+  t.send("hi", 6);
+  await tick();
+  assert.equal(r.phase, "idle");
+  assert.equal(r.posts.length, 2);
+});
+test("overlapping calls and rate limits pause without automatic retries", async () => {
+  let now = 0;
+  const l = new Limits(() => now);
+  const wait = Promise.withResolvers<{ id: string; text: string }>();
+  const run = l.wrap(() => wait.promise),
+    s = new AbortController().signal;
+  const first = run("Grok", "", undefined, s);
+  await assert.rejects(run("Grok", "", undefined, s), /其他话题/);
+  wait.resolve({ id: "x", text: "ok" });
+  await first;
+  for (let i = 0; i < 7; i++) await run("Grok", "", undefined, s);
+  await assert.rejects(run("Grok", "", undefined, s), /调用上限/);
+  now = 61000;
+  await assert.rejects(
+    l.wrap(async () => {
+      throw Error("用量受限");
+    })("Gemini", "", undefined, s),
+  );
+  await assert.rejects(run("Gemini", "", undefined, s), /冷却/);
+  now += 901000;
+  await run("Gemini", "", undefined, s);
+});
+test("do not send manual guest mentions or partial invitations to another model", () => {
+  const t = new Table(
+    createRoom("新话题"),
+    async () => {
+      throw Error("unexpected call");
+    },
+    () => {},
+  );
+  for (const message of ["@Grok Bot hi", "@Muse hi", "@Grok @Codex 讨论"])
+    assert.throws(() => t.send(message, 1));
+  assert.equal(t.r.posts.length, 0);
+});
+test("Chinese mentions do not require spaces, and interrupted jobs drain before reusing a slot", async () => {
+  const r = createRoom("test");
+  assert.deepEqual(mentions(r, "请@Grok看看 @Codex你接 @GrokX"), [
+    "Grok",
+    "Codex",
+  ]);
+  const limits = new Limits();
+  const first = new AbortController(),
+    finish = Promise.withResolvers<void>();
+  let calls = 0;
+  const run = limits.wrap(async () => {
+    if (++calls === 1) await finish.promise;
+    return { text: "ok", id: "s" };
+  });
+  const old = run("Grok", "", undefined, first.signal);
+  first.abort();
+  const fresh = run("Grok", "", undefined, new AbortController().signal);
+  assert.equal(calls, 1);
+  finish.resolve();
+  await Promise.all([old, fresh]);
+  assert.equal(calls, 2);
+});
+test("group mode gives everyone exactly one turn, even if AI mentions another person", async () => {
+  const r = createRoom("group", [...agents]);
+  const t = new Table(
+    r,
+    async (who) => ({ text: "@Codex " + who, id: "" }),
+    () => {},
+  );
+  t.send("聊聊", "group");
+  await tick();
+  await t.start();
+  await t.start();
+  assert.deepEqual(
+    r.posts.slice(1).map((p) => p.who),
+    ["Codex", "Grok", "Gemini"],
+  );
+  assert.equal(r.left, 0);
+  t.send("@Grok 单独问", "group");
+  await tick();
+  assert.equal(r.left, 0);
+  assert.equal(r.posts.at(-1)?.who, "Grok");
+  t.send("引用", "group", 3);
+  await tick();
+  assert.equal(r.posts.at(-1)?.who, "Gemini");
+  assert.equal(r.left, 0);
+  assert.match(promptFor(r, "Grok"), /聊聊/);
+});
+test("mistyped mentions do not silently broadcast to all models", () => {
+  const t = new Table(
+    createRoom("room"),
+    async () => {
+      throw Error();
+    },
+    () => {},
+  );
+  assert.throws(() => t.send("@Claudeee hi", "group"), /未识别/);
+  assert.equal(t.r.posts.length, 0);
+});
+test("conversational defaults, distinct turn boundaries and quoted replies", () => {
+  const r = createRoom("闲聊");
+  const t = new Table(
+    r,
+    async () => {
+      throw Error();
+    },
+    () => {},
+  );
+  t.send("只准说一句，限30字", 0);
+  t.send("换话题，展开说说", 0, 0);
+  const text = promptFor(r, "Codex");
+  assert.match(text, /此前 .*只准说一句/);
+  assert.match(text, /这轮群主说 .*回复 .*换话题/);
+  assert.doesNotMatch(text, /建议 100 字内/);
+  assert.equal(validateProfiles(r.profiles).Codex.limit, 0);
+  r.profiles.Codex.limit = 220;
+  r.profiles.Codex.style = "偏爱方言";
+  assert.match(promptFor(r, "Codex"), /建议 220 字内/);
+  assert.match(promptFor(r, "Codex"), /偏爱方言/);
+});
