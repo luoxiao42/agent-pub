@@ -16,6 +16,18 @@
 
 [Mac 安装](docs/mac.md) · [源码启动](#运行) · [接入 API](#接入通用-api) · [工作模式](#圆桌讨论和协作改稿) · [隐私说明](SECURITY.md) · [参与开发](CONTRIBUTING.md)
 
+## 让 AI 帮你装到 Mac 上
+
+> **大肥鱼**　你都请 AI 来干活了，怎么还自己装软件呀？
+
+用 Apple 芯片 Mac 的朋友，把下面这句话复制给能操作你本机终端的 AI 助手。只想看步骤也可以直接读 [安装说明](INSTALL.md)。
+
+```text
+请按 https://github.com/luoxiao42/agent-pub/blob/main/INSTALL.md 检查源码，在我的 Mac 上本地编译、安装并打开 Agent Pub。保留已有数据，不关闭系统安全保护。
+```
+
+需要 macOS 13.5 或以上和 Apple 命令行工具。脚本会从 Node.js 官网下载并校验内置运行环境。安装 AI 应用和登录模型账号是两步，密钥请自己在本机填写。
+
 ## 今天想做什么
 
 | 入口 | 适合做什么 | 得到什么 |

@@ -13,6 +13,8 @@ const expected = new Set([
   ".github/workflows/check.yml",
   ".gitignore",
   "README.md",
+  "INSTALL.md",
+  "macos/install.sh",
   "CONTRIBUTING.md",
   "LICENSE",
   "SECURITY.md",

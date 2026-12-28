@@ -2,6 +2,7 @@
 # Local Apple Silicon build. Only copy the runtime and tracked application files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[[ $# == 0 || ( $# == 1 && $1 == --app ) ]] || exit 2
 [[ $(uname -sm) == "Darwin arm64" ]]
 runtime="$(node -p 'process.execPath')"
 license="$(dirname "$runtime")/../LICENSE"
@@ -50,6 +51,11 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
+if [[ $# == 1 ]]; then
+  [[ ! -e "dist/Agent Pub.app" && ! -L "dist/Agent Pub.app" ]] || exit 1
+  mv "$app" "dist/Agent Pub.app"
+  exit 0
+fi
 ln -s /Applications "$image/Applications"
 dest="dist/Agent-Pub-$version-arm64.dmg"
 hdiutil create -quiet -volname "Agent Pub" -srcfolder "$image" -format UDZO -fs HFS+ "$tmp/AgentPub.dmg"
