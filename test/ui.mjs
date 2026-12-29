@@ -141,6 +141,62 @@ test(
 );
 
 test(
+  "new topics inherit selected API members without adding unselected or removed providers",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t, "", ["Codex", "Grok", "Gemini"]);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    await page.waitForSelector(".welcomeSetup");
+    await page.evaluate(async () => {
+      for (const name of ["LocalA", "LocalB"])
+        await manageApi({
+          action: "add",
+          name,
+          base: "http://127.0.0.1:11434/v1",
+          model: "demo",
+          key: "",
+          role: "普通",
+          daily: 30,
+          context: 6000,
+        });
+    });
+    await page.waitForFunction(
+      () => snapshot.api?.LocalA && snapshot.api?.LocalB,
+    );
+    await page.evaluate(() =>
+      act("configure", {
+        members: ["LocalA"],
+        profiles: current().profiles,
+        memory: "私密记忆",
+        asDefault: false,
+      }),
+    );
+    await page.waitForFunction(() => current().members.includes("LocalA"));
+    const original = await page.evaluate(() => current().id);
+    await page.click("#new");
+    await page.waitForFunction((old) => current().id !== old, original);
+    assert.deepEqual(await page.evaluate(() => current().members), ["LocalA"]);
+    assert.equal(await page.evaluate(() => current().memory), "");
+    await page.reload();
+    await page.waitForFunction(() => current()?.members.includes("LocalA"));
+    await page.evaluate(() => manageApi({ action: "remove", name: "LocalA" }));
+    await page.waitForFunction(
+      () => !snapshot.api?.LocalA && !current().members.length,
+    );
+    const second = await page.evaluate(() => current().id);
+    await page.click("#new");
+    await page.waitForFunction((old) => current().id !== old, second);
+    assert.deepEqual(await page.evaluate(() => current().members), []);
+    assert.ok(await page.evaluate(() => !!snapshot.api?.LocalB));
+  },
+);
+
+test(
   "parallel CLI image delivery, reattach and mention filter",
   { timeout: 20000 },
   async (t) => {

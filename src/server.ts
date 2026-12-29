@@ -134,10 +134,14 @@ const portraits = existsSync(join(dir, "portraits.png"));
 db.exec(
   "CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY,data TEXT)",
 );
-const fresh = () => {
+const fresh = (source?: Room) => {
   const room = createRoom(
     "新话题",
-    available.filter((a) => !providers.items.has(a) || a === providers.envName),
+    source && !source.direct
+      ? source.members.filter((a) => available.includes(a))
+      : available.filter(
+          (a) => !providers.items.has(a) || a === providers.envName,
+        ),
   );
   room.free = true;
   const saved = db.prepare("SELECT data FROM preferences WHERE id=1").get();
@@ -640,7 +644,7 @@ const handle: RequestListener = async (req, res) => {
       r.free = false;
       r.title = "新私聊";
       active = add(r);
-    } else if (action === "new") active = add(fresh());
+    } else if (action === "new") active = add(fresh(table?.r));
     else if (
       action === "deleteMany" ||
       action === "archive" ||
