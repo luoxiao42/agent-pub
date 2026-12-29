@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
-import { Table, createRoom, type Runner } from "../src/room.ts";
+import { Table, createRoom, promptFor, type Runner } from "../src/room.ts";
 import { decodeCodex } from "../src/cli.ts";
 
 function setup(run: Runner) {
@@ -111,4 +111,49 @@ test("restart pauses interrupted rooms and discards uncertain session", () => {
   assert.equal(r.phase, "paused");
   assert.equal(r.sessions.Codex, undefined);
   assert.equal(r.left, 2);
+});
+
+test("linked private context respects history reset, membership, text limits and session boundaries", async () => {
+  const group = createRoom("group");
+  group.memory = "hidden-memory";
+  for (let i = 0; i < 15; i++)
+    group.posts.push({ who: "Grok", text: "line-" + i + "!", time: i });
+  group.posts[14].photo = {
+    key: "hidden-photo",
+    ocr: "hidden-ocr",
+    readers: ["Codex"],
+  };
+  const dm = createRoom("private", ["Codex"]);
+  dm.direct = "Codex";
+  dm.sourceGroup = group.id;
+  dm.posts.push({ who: "你", text: "private-question", time: 16 });
+  const read = () => promptFor(dm, "Codex", 18000, undefined, group);
+  assert.match(read(), /line-3!/);
+  assert.doesNotMatch(read(), /hidden-|line-2!/);
+  group.since = 14;
+  assert.match(read(), /line-14!/);
+  assert.doesNotMatch(read(), /line-13!/);
+  group.members = ["Grok"];
+  assert.doesNotMatch(read(), /line-/);
+  group.members.push("Codex");
+  group.direct = "Grok";
+  assert.doesNotMatch(read(), /line-/);
+  group.direct = "";
+  dm.sessions.Codex = { id: "stale", read: 1 };
+  const t = new Table(
+    dm,
+    async (_, prompt, id) => {
+      assert.equal(id, undefined);
+      assert.match(prompt, /private-question/);
+      assert.doesNotMatch(prompt, /line-/);
+      return { text: "ok", id: "fresh" };
+    },
+    () => {},
+  );
+  t.sourceGroup = () => createRoom("different");
+  await t.chat("Codex", new AbortController().signal);
+  group.posts[14].text = "a".repeat(3000);
+  assert.doesNotMatch(read(), /a{481}/);
+  group.since = 15;
+  assert.doesNotMatch(read(), /a{30}/);
 });

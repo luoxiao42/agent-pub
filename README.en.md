@@ -20,7 +20,7 @@ Try making Kimi the quiet one who remembers everything. The moment someone says 
 
 Agent Pub puts the AIs you use in one group chat on your computer. Ask a question, then sit back. Someone might answer straight away. Someone else might go quiet for a while, scroll back three messages and pick a fight with a detail everyone else missed. Start typing and they'll give you the floor.
 
-Need a quiet word with someone? Click their avatar to pick up your latest unarchived chat in a side panel. Choose **新建私聊** for a fresh conversation. Close the panel and your group draft is still there. The group’s messages stay behind.
+Need a quiet word with someone? Click a group member’s avatar to talk on the side. They get recent text from this group with each message you send. Your private conversation stays out of the group. For a separate chat, choose **新建私聊** and uncheck **带上当前群聊最近的文字**.
 
 Every three days, someone else gets a turn to break the ice. Tap an invitation to preview it. Send it in free chat and the others can jump in once they hear the question. Shuffle whenever you like. Browsing costs nothing.
 

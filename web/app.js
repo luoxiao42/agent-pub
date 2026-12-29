@@ -122,11 +122,21 @@ document.addEventListener("keydown", (e) => {
   if (inPanel) parent.closePrivate();
   else closePrivate();
 });
+function groupFor(who) {
+  const r = current();
+  return r && !r.direct && !r.work && r.members.includes(who) ? r.id : "";
+}
 function privateAvatar(a, icon, label) {
   const b = btn("", (e) => {
     e.stopPropagation();
     const recent = rooms
-      .filter((r) => r.direct === a && !r.archived && r.members.includes(a))
+      .filter(
+        (r) =>
+          r.direct === a &&
+          r.sourceGroup === groupFor(a) &&
+          !r.archived &&
+          r.members.includes(a),
+      )
       .sort((x, y) => y.updated - x.updated)[0];
     if (recent) openPrivate(recent.id);
     else return startDirect(a, b);
@@ -450,6 +460,7 @@ function render() {
     $("#budget").value = r.free ? "free" : "group";
     hint();
   }
+  if (r.direct) hint();
   $("#budget").hidden = !!r.direct;
   $("#modes").hidden = !!r.direct;
   $("#guests").hidden = !!r.direct;
@@ -490,6 +501,7 @@ function render() {
   const key = JSON.stringify([
     id,
     r.since,
+    !!r.sourceTitle,
     working(r),
     r.members,
     r.profiles,
@@ -529,7 +541,9 @@ function render() {
           "和 " + (r.profiles[r.direct]?.alias || r.direct) + " 私聊";
         title.nextElementSibling.textContent =
           r.members.length && snapshot.versions[r.direct]
-            ? "每次只由这位成员回复。消息和工具结果会发送给该模型服务。"
+            ? (r.sourceTitle
+                ? "可以接着群里的话聊。私聊不会传回群里。"
+                : "只有这位成员回复。") + "消息和工具结果会发送给该模型服务。"
             : "原成员已不可用，历史记录仍可查看。";
         $("#ideas").replaceChildren();
       } else if (!r.members.some((a) => snapshot.versions[a])) {
@@ -884,7 +898,19 @@ input.onkeydown = (e) => {
 };
 function hint() {
   if (current()?.direct) {
-    $("#hint").textContent = "仅发给 " + current().direct;
+    const r = current();
+    const source = r.sourceTitle;
+    $("#hint").textContent =
+      "仅发给 " +
+      r.direct +
+      (source
+        ? " · 带上群聊「" +
+          (source.length > 12 ? source.slice(0, 12) + "…" : source) +
+          "」近况"
+        : " · 独立私聊");
+    $("#hint").title = source
+      ? "每次发送时附上「" + source + "」最近的群聊文字。私聊不会传回群里。"
+      : "不附带群聊记录";
     return;
   }
   if (working(current())) {
@@ -1120,7 +1146,9 @@ for (const [selector, yes] of [
 async function startDirect(who, button, tools = false) {
   button.disabled = true;
   try {
-    const room = await act("direct", { text: who });
+    const linkGroup =
+      !!groupFor(who) && (!$("#directPicker").open || $("#linkGroup").checked);
+    const room = await act("direct", { text: who, linkGroup });
     openPrivate(room, tools);
   } finally {
     button.disabled = false;
@@ -1131,6 +1159,8 @@ function pickDirect(tools = false) {
   $("#directPicker h3").textContent = tools
     ? "选一位成员，新建私聊并设置权限"
     : "新建私聊";
+  $("#linkGroup").checked = !current().work;
+  $("#linkGroup").parentElement.hidden = !!current().work;
   const list = $("#directList");
   list.replaceChildren();
   for (const [who, version] of Object.entries(snapshot.versions)) {

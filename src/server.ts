@@ -175,6 +175,7 @@ function snapshot() {
           const r = table.r;
           return {
             ...r,
+            sourceTitle: table.sourceGroup()?.title,
             permissions: boxes.get(r.id)?.view(),
             stages: table.status(),
             sessions: undefined,
@@ -304,6 +305,17 @@ function add(r: Room, launch = false, persisted = false) {
         JSON.stringify({ id: r.id, stages: t.status() }) +
         "\n\n",
     );
+  t.sourceGroup = () => {
+    if (!r.direct || !r.sourceGroup || !r.members.includes(r.direct)) return;
+    const source = rooms.get(r.sourceGroup)?.r;
+    if (
+      source &&
+      !source.work &&
+      !source.direct &&
+      source.members.includes(r.direct)
+    )
+      return source;
+  };
   t.channel = channel;
   t.photoData = (key) => photos.get(key);
   t.context = (a) => providers.items.get(a)?.context || 18000;
@@ -557,6 +569,7 @@ const handle: RequestListener = async (req, res) => {
       memory,
       members,
       index,
+      linkGroup,
       asDefault,
       items,
       observed,
@@ -611,6 +624,16 @@ const handle: RequestListener = async (req, res) => {
     } else if (action === "direct") {
       if (!available.includes(text)) throw Error("请先连接这位成员");
       const r = fresh();
+      if (linkGroup === true) {
+        if (
+          !table ||
+          table.r.direct ||
+          table.r.work ||
+          !table.r.members.includes(text)
+        )
+          throw Error("该成员不在当前群聊中");
+        r.sourceGroup = table.r.id;
+      }
       r.direct = text;
       r.members = [text];
       r.next = text;

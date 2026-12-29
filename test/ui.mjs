@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -37,6 +37,7 @@ async function mockChatServer(t, windowKey = "") {
  const effort=args.includes("--prompt-file")?"--reasoning-effort":"--effort";
  if(!args.includes(effort)||args[args.indexOf(effort)+1]!=="low")process.exit(9);
  const body=require("node:fs").readFileSync(args.includes("--prompt-file")?args.at(-1):0,"utf8")
+ require("node:fs").appendFileSync(__dirname+"/requests",JSON.stringify(body)+"\\n")
  if(!body.includes("群主")||args.some(arg=>arg.includes("群主")))process.exit(3)
  if(args.includes('--model')){
  if(!args.includes('--input-format')||JSON.parse(body).event!=="user") process.exit(4)
@@ -78,7 +79,14 @@ async function mockChatServer(t, windowKey = "") {
   });
   server.stderr.pipe(process.stderr);
   await once(server.stdout, "data");
-  return { url };
+  return {
+    url,
+    prompts: () =>
+      readFileSync(join(dir, "requests"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+  };
 }
 
 test(
@@ -1024,3 +1032,70 @@ test("context menu targets an inactive room and leaves the current draft alone",
   assert.equal(await page.inputValue("form textarea"), "草稿");
   assert.equal(await page.innerText("#title"), "新话题");
 });
+
+test(
+  "Codex sees only the linked group's latest text, never shares private replies back",
+  { timeout: 25000 },
+  async (t) => {
+    const { url, prompts } = await mockChatServer(t);
+    const b = await chromium.launch({ executablePath: process.env.CHROME });
+    t.after(() => b.close());
+    const page = await b.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(url);
+    await page.waitForSelector("#ideas");
+    const send = async (view, text, budget) => {
+      if (budget !== undefined) await view.selectOption("#budget", budget);
+      await view.fill("form textarea", text);
+      await view.click("#send");
+      await view.waitForFunction(
+        (s) =>
+          current().posts.some((p) => p.text === s) &&
+          current().phase === "idle",
+        text,
+      );
+    };
+    const open = async () => {
+      await page.click('#people [aria-label="和 Codex 私聊"]');
+      const side = await privateFrame(page);
+      const source = await page.evaluate(() => id);
+      await side.waitForFunction(
+        (key) => current()?.sourceGroup === key,
+        source,
+      );
+      return side;
+    };
+    await send(page, "group-orange", "0");
+    const side = await open();
+    const first = await side.evaluate(() => id);
+    assert.match(await side.innerText("#hint"), /group-orange/);
+    await send(side, "secret-mango");
+    assert.match(prompts().at(-1), /group-orange/);
+    await send(page, "@Codex group-lime", "1");
+    assert.doesNotMatch(prompts().at(-1), /secret-mango/);
+    await send(side, "what changed?");
+    assert.match(prompts().at(-1), /group-lime/);
+    assert.match(prompts().at(-1), /secret-mango/);
+    await page.click("#new");
+    await page.waitForSelector("#ideas");
+    await send(page, "group-apple", "0");
+    await open();
+    assert.notEqual(await side.evaluate(() => id), first);
+    await send(side, "question-two");
+    assert.match(prompts().at(-1), /group-apple/);
+    assert.doesNotMatch(
+      prompts().at(-1),
+      /secret-mango|group-lime|group-orange/,
+    );
+    await side.click("#closeDirect");
+    await page.click("#direct");
+    await page.uncheck("#linkGroup");
+    await page.click('#directList [data-who="Codex"]');
+    await side.waitForFunction(() => current()?.sourceGroup === "");
+    await send(side, "independent-chat");
+    assert.doesNotMatch(
+      prompts().at(-1),
+      /group-apple|question-two|secret-mango/,
+    );
+  },
+);

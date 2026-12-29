@@ -410,7 +410,11 @@
         <h3>新建私聊</h3>
         <button class="close">关闭</button>
       </div>
-      <p>只邀请一位成员。新对话不带入其他话题的记录、附件和记忆。</p>
+      <label
+        ><input type="checkbox" id="linkGroup" checked />
+        带上当前群聊最近的文字（仅限群成员）</label
+      >
+      <p>私聊不会传回群里。群聊附件和长期记忆不会带入。</p>
       <div id="directList"></div>
     </dialog>
     <dialog id="panel">
