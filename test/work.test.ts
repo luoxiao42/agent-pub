@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
-import { Limits } from "../src/limits.ts";
 import { createRoom, Table, type Runner } from "../src/room.ts";
 import {
   createWork,
@@ -23,7 +22,7 @@ function setup(run: Runner, mode: "edit" | "round" = "round") {
     rounds: 2,
     seats: r.members.map((who) => ({ who, role: who + "的任务" })),
   });
-  return { r, t, w: r.work, j: new Workshop(t, new Limits()) };
+  return { r, t, w: r.work, j: new Workshop(t) };
 }
 const result = (text: string) => ({ text, id: "private" });
 const patch = (text: string, line = 1) =>
@@ -182,7 +181,7 @@ test("blind review reverses both full texts, excludes prior work and resumes pri
   assert.equal(b.pending.length, 1);
   assert.equal(r.posts.length, 0);
   assert.throws(() => j.instruct("指定结论"));
-  await new Workshop(t, new Limits()).start();
+  await new Workshop(t).start();
   assert.equal(b.status, "done");
   assert.equal(prompts.length, 3);
   assert.match(prompts[0], /稿 A\nL1 新开头[^]*稿 B\nL1 开头/);

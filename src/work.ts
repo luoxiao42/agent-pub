@@ -1,7 +1,6 @@
 import { cite, guidance, type Channel, type Evidence } from "./research.ts";
 import { blindPrompt, compare, reveal, type Blind } from "./blind.ts";
 import { scope, type Room, type Table } from "./room.ts";
-import type { Limits } from "./limits.ts";
 
 type Stage =
   | "独立终审"
@@ -343,11 +342,9 @@ export function selectVersion(
 
 export class Workshop {
   table: Table;
-  limits: Limits;
   job?: AbortController;
-  constructor(table: Table, limits: Limits) {
+  constructor(table: Table) {
     this.table = table;
-    this.limits = limits;
   }
   pause(note = "工作已暂停") {
     const r = this.table.r,
@@ -402,25 +399,7 @@ export class Workshop {
         t.save();
         await Promise.all(
           todo.map(async (who) => {
-            while (this.job === job) {
-              const wait = this.limits.waitForMinute();
-              if (!wait) break;
-              r.until = Date.now() + wait;
-              t.save();
-              await new Promise<void>((resolve) => {
-                const timer = setTimeout(resolve, wait);
-                job.signal.addEventListener(
-                  "abort",
-                  () => {
-                    clearTimeout(timer);
-                    resolve();
-                  },
-                  { once: true },
-                );
-              });
-            }
             if (this.job !== job) return;
-            r.until = 0;
             w.calls++;
             t.save();
             const channel =

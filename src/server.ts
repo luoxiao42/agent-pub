@@ -321,7 +321,7 @@ function add(r: Room, launch = false, persisted = false) {
   t.context = (a) => providers.items.get(a)?.context || 18000;
   rooms.set(r.id, t);
   if (r.work) {
-    const job = new Workshop(t, limits);
+    const job = new Workshop(t);
     jobs.set(r.id, job);
     if (launch) void job.start();
   }

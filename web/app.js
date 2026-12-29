@@ -767,11 +767,9 @@ function statusBar() {
   const next = r.profiles[r.next]?.alias || r.next;
   const label =
     working(r) && phase === "busy"
-      ? until > Date.now()
-        ? "等待调用额度 · " + Math.ceil((until - Date.now()) / 1000) + " 秒"
-        : r.work.stage +
-          " · " +
-          r.active.map((a) => r.profiles[a]?.alias || a).join("、")
+      ? r.work.stage +
+        " · " +
+        r.active.map((a) => r.profiles[a]?.alias || a).join("、")
       : phase === "busy"
         ? (activities || next + " 正在思考") + "…"
         : phase === "wait"

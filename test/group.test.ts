@@ -71,7 +71,7 @@ test("single participant never replies to itself; missing member rejected", asyn
   assert.equal(r.phase, "idle");
   assert.equal(r.posts.length, 2);
 });
-test("overlapping calls and rate limits pause without automatic retries", async () => {
+test("only overlaps and provider cooldowns block calls across rounds", async () => {
   let now = 0;
   const l = new Limits(() => now);
   const wait = Promise.withResolvers<{ id: string; text: string }>();
@@ -81,8 +81,9 @@ test("overlapping calls and rate limits pause without automatic retries", async 
   await assert.rejects(run("Grok", "", undefined, s), /其他话题/);
   wait.resolve({ id: "x", text: "ok" });
   await first;
-  for (let i = 0; i < 7; i++) await run("Grok", "", undefined, s);
-  await assert.rejects(run("Grok", "", undefined, s), /调用上限/);
+  // Multiple rounds can exceed the old shared minute and hour caps.
+  for (let i = 0; i < 40; i++)
+    await run(i % 2 ? "Grok" : "Gemini", "", undefined, s);
   now = 61000;
   await assert.rejects(
     l.wrap(async () => {
@@ -90,6 +91,7 @@ test("overlapping calls and rate limits pause without automatic retries", async 
     })("Gemini", "", undefined, s),
   );
   await assert.rejects(run("Gemini", "", undefined, s), /冷却/);
+  await run("Grok", "", undefined, s);
   now += 901000;
   await run("Gemini", "", undefined, s);
 });

@@ -5,7 +5,6 @@ import { deepSearch, deepEvidence } from "../src/api.ts";
 import { evidence } from "../src/research.ts";
 import { Table, createRoom } from "../src/room.ts";
 import { createWork, Workshop } from "../src/work.ts";
-import { Limits } from "../src/limits.ts";
 
 const stream = (...events: unknown[]) =>
   events.map((e) => JSON.stringify(e)).join("\n");
@@ -191,7 +190,7 @@ test("research uses per-member tools; moderator stays offline and receives sourc
     () => {},
   );
   t.channel = (a) => (a === "Gemini" ? "Gemini" : "Grok");
-  await new Workshop(t, new Limits()).start();
+  await new Workshop(t).start();
   assert.equal(r.work.status, "done");
   assert.equal(r.posts.length, 5);
 });
