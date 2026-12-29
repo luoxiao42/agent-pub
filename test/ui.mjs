@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-async function mockChatServer(t, windowKey = "") {
+async function mockChatServer(t, windowKey = "", missing = []) {
   const dir = mkdtempSync(join(tmpdir(), "pub-test-"));
   const cli = join(dir, "mock");
   writeFileSync(
@@ -66,9 +66,9 @@ async function mockChatServer(t, windowKey = "") {
       AGENT_PUB_SEARCH_URL: "",
       PORT: port,
       AGENT_PUB_HOME: dir,
-      CODEX_BIN: cli,
-      GROK_BIN: cli,
-      AGY_BIN: cli,
+      CODEX_BIN: missing.includes("Codex") ? join(dir, "missing-codex") : cli,
+      GROK_BIN: missing.includes("Grok") ? join(dir, "missing-grok") : cli,
+      AGY_BIN: missing.includes("Gemini") ? join(dir, "missing-agy") : cli,
     },
   });
   t.after(async () => {
@@ -88,6 +88,57 @@ async function mockChatServer(t, windowKey = "") {
         .map((line) => JSON.parse(line)),
   };
 }
+
+test(
+  "first launch detects installed CLIs and lets users choose members",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t, "", ["Gemini"]);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    const setup = page.locator(".welcomeSetup");
+    await setup.waitFor();
+    assert.equal(await setup.locator('input[value="Codex"]').isChecked(), true);
+    assert.equal(await setup.locator('input[value="Grok"]').isChecked(), true);
+    await setup.locator('input[value="Grok"]').uncheck();
+    assert.equal(
+      await setup.locator('input[value="Gemini"]').isDisabled(),
+      true,
+    );
+    await setup.getByText("确认成员").click();
+    await setup.waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => current().members), ["Codex"]);
+    await page.reload();
+    await page.waitForSelector("#ideas");
+    assert.equal(await page.locator(".welcomeSetup").count(), 0);
+  },
+);
+
+test(
+  "first launch without CLIs offers API setup",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t, "", ["Codex", "Grok", "Gemini"]);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    const setup = page.locator(".welcomeSetup");
+    await setup.waitFor();
+    assert.equal(await setup.locator("input:disabled").count(), 3);
+    await setup.getByText("＋ 添加 API 成员").click();
+    assert.equal(
+      await page.locator("#providers").evaluate((d) => d.open),
+      true,
+    );
+  },
+);
 
 test(
   "parallel CLI image delivery, reattach and mention filter",

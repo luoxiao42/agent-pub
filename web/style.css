@@ -518,6 +518,43 @@ dialog {
   padding: 22px;
   box-shadow: 0 20px 80px #241f1920;
 }
+.welcomeSetup {
+  margin: 0 0 24px;
+  padding: 20px;
+  border: 1px solid #ded7c9;
+  border-radius: 18px;
+  background: #fffefa;
+}
+.welcomeSetup h2 {
+  margin: 0 0 8px;
+  font-size: 19px;
+}
+.welcomeSetup p {
+  color: #756b5e;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.welcomeChoices {
+  display: grid;
+  gap: 8px;
+}
+.welcomeChoices label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.welcomeChoices small {
+  margin-left: auto;
+  color: #756b5e;
+}
+.welcomeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.welcomeActions button {
+  padding: 8px 12px;
+}
 dialog::backdrop {
   background: #2f211a40;
   backdrop-filter: blur(3px);

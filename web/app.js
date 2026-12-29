@@ -501,6 +501,7 @@ function render() {
   // Posts are append-only. Rebuild on room or presentation changes.
   const key = JSON.stringify([
     id,
+    snapshot.versions,
     r.since,
     !!r.sourceTitle,
     working(r),
@@ -538,6 +539,14 @@ function render() {
     rendered = r.posts.length;
     if (!r.posts.length) {
       feed.append($("template").content.cloneNode(true));
+      if (
+        !inPanel &&
+        rooms.length === 1 &&
+        !r.direct &&
+        !r.work &&
+        !localStorage.getItem("agentPubSetupDone")
+      )
+        showSetup(r);
       if (r.direct) {
         const title = feed.querySelector("h1");
         title.textContent =
@@ -714,6 +723,83 @@ function render() {
   }
   statusBar();
   freeze();
+}
+
+function showSetup(r) {
+  const box = el("div", "", "welcomeSetup");
+  box.append(
+    el("h2", "先看看谁能来聊天"),
+    el(
+      "p",
+      "启动时已检查本机 CLI。检测到程序不代表已登录，请先在对应工具里登录。勾选这次想邀请的成员：",
+    ),
+  );
+  const choices = el("div", "", "welcomeChoices");
+  for (const [name, version] of Object.entries(snapshot.versions)) {
+    const row = el("label", "");
+    const check = el("input", "");
+    check.type = "checkbox";
+    check.value = name;
+    check.disabled = !version;
+    check.checked = !!version && r.members.includes(name);
+    const display =
+      name === "Grok"
+        ? "Grok Build"
+        : name === "Gemini"
+          ? "Gemini（Antigravity CLI）"
+          : name;
+    row.append(
+      check,
+      el("b", display),
+      el(
+        "small",
+        version
+          ? snapshot.api?.[name]
+            ? "API 已配置"
+            : "已检测到 CLI"
+          : "未检测到 CLI",
+      ),
+    );
+    choices.append(row);
+  }
+  const actions = el("div", "", "welcomeActions");
+  const start = btn("确认成员", async () => {
+    const selected = [...choices.querySelectorAll("input:checked")].map(
+      (input) => input.value,
+    );
+    if (!selected.length)
+      return alert("请先选择至少一位成员，或添加 API 成员。");
+    start.disabled = true;
+    try {
+      await act("configure", {
+        members: selected,
+        profiles: r.profiles,
+        memory: r.memory,
+        asDefault: false,
+      });
+      localStorage.setItem("agentPubSetupDone", "1");
+      feed.querySelector(".welcomeSetup")?.remove();
+    } finally {
+      start.disabled = false;
+    }
+  });
+  actions.append(
+    start,
+    btn("＋ 添加 API 成员", () => $("#api").click()),
+    btn("稍后设置", () => {
+      localStorage.setItem("agentPubSetupDone", "1");
+      box.remove();
+    }),
+  );
+  box.append(
+    choices,
+    el(
+      "p",
+      "没安装？可以先添加 API 成员；安装 CLI 后退出并重开 Agent Pub 再检测。之后也可在设置 → 成员与人设中调整。",
+    ),
+    actions,
+  );
+  feed.prepend(box);
 }
 function loadEarlier(start) {
   const scroll = $("section"),
