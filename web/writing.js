@@ -126,6 +126,7 @@ function initWriting() {
       !confirm("用这份内容替换本话题的个人文稿？原稿和合稿记录会保留。")
     )
       return;
+    closeApartment();
     closePrivate();
     document.body.classList.remove("open");
     opened = f;

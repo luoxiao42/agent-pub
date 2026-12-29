@@ -80,6 +80,7 @@ function closePrivate() {
   toolsOnOpen = false;
   document.body.classList.remove("withPrivate");
   $("nav .sideActive")?.classList.remove("sideActive");
+  apartmentSync();
   input.focus({ preventScroll: true });
 }
 function updatePrivate(focus = false) {
@@ -117,6 +118,7 @@ function openPrivate(next, tools = false) {
   for (const b of document.querySelectorAll("nav button"))
     b.classList.toggle("sideActive", b.dataset.room === next);
   updatePrivate(true);
+  apartmentSync();
 }
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.isComposing || $("dialog[open]")) return;
@@ -215,6 +217,7 @@ function select(next) {
   input.value = drafts.get(id) || "";
   document.body.classList.remove("open");
   render();
+  apartmentSync();
   renderPhoto();
   $("nav .active")?.scrollIntoView({ block: "nearest" });
 }
@@ -284,6 +287,7 @@ events.addEventListener("usage", () => {
 events.onerror = () => {
   panel?.contentWindow?.privateView?.offline();
   online = false;
+  apartmentSync();
   $("#online").textContent = "重连中";
   $("#send").disabled = true;
 };
@@ -337,7 +341,147 @@ events.onmessage = (e) => {
     render();
     if (manager.open) showHistory();
   }
+  apartmentSync(previous);
 };
+// The room runs in an opaque sandbox. Send only motion cues, never a snapshot or text.
+const apartmentButton = $("#apartmentButton"),
+  apartmentDock = $("#apartmentDock");
+let apartment;
+function closeApartment() {
+  if (!apartment) return;
+  clearTimeout(apartment.timer);
+  apartment.port?.close();
+  apartment.frame.remove();
+  if (apartment.restoreDesk === id) $("#desk").hidden = false;
+  apartment = undefined;
+  apartmentDock.hidden = true;
+  apartmentButton.setAttribute("aria-expanded", "false");
+  document.body.classList.remove("withApartment", "open");
+}
+function apartmentSync(previous = []) {
+  if (inPanel) return;
+  apartmentButton.hidden = !snapshot?.hasApartment || !!current()?.archived;
+  if (!apartment) return;
+  const r = current();
+  if (!r || r.archived || !snapshot.hasApartment || !$("#desk").hidden)
+    return closeApartment();
+  const view = rooms.find((room) => room.id === sideId) || r;
+  $("#apartmentNote").textContent = view.direct
+    ? "正在和 " + view.direct + " 私聊"
+    : "戳成员私聊 · 名字跟拍 · 点地面带路";
+  const port = apartment.port;
+  if (!port) return;
+  if (apartment.chatId !== view.id) {
+    port.postMessage("reset");
+    apartment.chatId = view.id;
+  }
+  const before = previous.find((room) => room.id === view.id);
+  for (const [id, who] of residentNames) {
+    const watch =
+      online &&
+      snapshot.versions[who] &&
+      !view.work &&
+      view.members.includes(who);
+    const cue =
+      watch && view.phase === "busy" && view.active.includes(who)
+        ? "thinking"
+        : "quiet";
+    port.postMessage({ id, cue });
+    if (!watch || !before || view.posts.length <= before.posts.length) continue;
+    const post = view.posts
+      .slice(before.posts.length)
+      .findLast(
+        (p) => p.who === who && !p.manual && p.text.trim() !== "本轮跳过",
+      );
+    if (post)
+      port.postMessage({
+        id,
+        cue: /[😂🤣！!]|哈哈/.test(post.text)
+          ? "cheer"
+          : /[?？]/.test(post.text)
+            ? "question"
+            : "reply",
+      });
+  }
+}
+// Match only the named seat. Never infer a private conversation from an alias or a model string.
+const residentNames = new Map([
+  ["gpt", "Codex"],
+  ["gem", "Gemini"],
+  ["fish", "DeepSeek"],
+  ["grok", "Grok"],
+  ["claude", "Claude"],
+]);
+async function residentChat(seat) {
+  const active = apartment,
+    who = residentNames.get(seat);
+  if (!active || active.opening || !who || $("dialog[open]")) return;
+  if (!online || !snapshot?.versions[who]) {
+    active.port?.postMessage({ id: seat, cue: "offline" });
+    return;
+  }
+  active.opening = true;
+  try {
+    if (sideId && rooms.find((r) => r.id === sideId)?.direct === who)
+      updatePrivate(true);
+    else await privateChat(who, apartmentButton);
+  } finally {
+    active.opening = false;
+    apartmentSync();
+  }
+}
+function openApartment() {
+  if (apartment) return closeApartment();
+  if (!snapshot?.hasApartment || inPanel || !current()) return;
+  const frame = el("iframe", "");
+  writing.close();
+  frame.title = "潮汐公寓 · 五人海景房";
+  frame.setAttribute("sandbox", "allow-scripts");
+  const notice = $("#apartmentLoad");
+  notice.textContent = "正在搬家…";
+  notice.hidden = false;
+  const active = (apartment = {
+    frame,
+    restoreDesk: $("#desk").hidden ? null : id,
+    opening: false,
+  });
+  $("#desk").hidden = true;
+  const fail = () => {
+    notice.hidden = false;
+    notice.textContent =
+      "公寓加载失败，请检查本地资源和 WebGL。仍可点成员头像私聊。";
+  };
+  active.timer = setTimeout(fail, 18000);
+  frame.onload = () => {
+    if (apartment !== active) return;
+    const { port1, port2 } = new MessageChannel();
+    active.port?.close();
+    active.port = port1;
+    port1.onmessage = ({ data }) => {
+      if (apartment !== active) return;
+      if (data === "ready") {
+        clearTimeout(active.timer);
+        notice.hidden = true;
+        apartmentSync();
+      } else if (data === "failed") fail();
+      else if (notice.hidden && typeof data?.chat === "string")
+        void residentChat(data.chat);
+    };
+    frame.contentWindow.postMessage("pub:room", "*", [port2]);
+    apartmentSync();
+  };
+  frame.src = "/apartment";
+  apartmentDock.hidden = false;
+  apartmentDock.append(frame);
+  apartmentButton.setAttribute("aria-expanded", "true");
+  document.body.classList.remove("open");
+  document.body.classList.add("withApartment");
+  apartmentSync();
+}
+apartmentButton.onclick = openApartment;
+
+$("#closeApartment").onclick = closeApartment;
+
 const invitations = new Map();
 const tableTalk = [
   [
@@ -2830,7 +2974,10 @@ $("#wideDesk").onclick = () => {
 $("#hideDesk").onclick = () => ($("#desk").hidden = true);
 $("#showDesk").onclick = () => {
   if (!$("#writer").hidden) return writing.close();
-  $("#desk").hidden = !$("#desk").hidden;
+  if (apartment) {
+    closeApartment();
+    $("#desk").hidden = false;
+  } else $("#desk").hidden = !$("#desk").hidden;
 };
 function seconds(ms) {
   return Math.max(0, Math.round(ms / 1000)) + " 秒";
@@ -2901,6 +3048,7 @@ function workView(r) {
       : "预览全文";
   $("#readDraft").onclick = () => {
     writing.close();
+    closeApartment();
     $("#desk").hidden = false;
     if (w.versions.length && !final) reviewDraft(w).view = "preview";
     $("#viewDoc").value = final ? "final" : w.versions.length ? "diff" : "0";

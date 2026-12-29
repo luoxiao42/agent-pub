@@ -2,14 +2,33 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-async function mockChatServer(t, windowKey = "", missing = []) {
+async function mockChatServer(t, windowKey = "", missing = [], apartmentDir) {
   const dir = mkdtempSync(join(tmpdir(), "pub-test-"));
+  if (apartmentDir) {
+    mkdirSync(join(dir, "apartment-five"));
+    for (const file of [
+      "gpt.glb",
+      "gem.glb",
+      "fish.glb",
+      "claude.glb",
+      "grok.glb",
+      "three.js",
+    ])
+      copyFileSync(join(apartmentDir, file), join(dir, "apartment-five", file));
+  }
   const cli = join(dir, "mock");
   writeFileSync(
     cli,
@@ -101,6 +120,8 @@ test(
     const page = await browser.newPage();
     await page.goto(url);
     const setup = page.locator(".welcomeSetup");
+    assert.equal((await page.request.get(url + "/apartment")).status(), 404);
+    await page.locator("#apartmentButton").waitFor({ state: "hidden" });
     await setup.waitFor();
     assert.equal(await setup.locator('input[value="Codex"]').isChecked(), true);
     assert.equal(await setup.locator('input[value="Grok"]').isChecked(), true);
@@ -1296,6 +1317,168 @@ test("my messages align right and navigation crosses history pages without losin
   await page.waitForSelector("#ideas");
   assert.ok(await page.isHidden("#jumpMine"));
 });
+test(
+  "apartment mirrors replies, preserves drafts and routes all five private chats without sending",
+  {
+    timeout: 60000,
+    skip: !process.env.PUB_TEST_APARTMENT,
+  },
+  async (t) => {
+    const { url, prompts } = await mockChatServer(
+      t,
+      "",
+      [],
+      process.env.PUB_TEST_APARTMENT,
+    );
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+      args:
+        process.platform === "darwin"
+          ? ["--enable-gpu", "--use-angle=metal"]
+          : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1240, height: 850 },
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error") console.log(m.text().slice(0, 255));
+    });
+    await page.goto(url);
+    await page.click("#apartmentButton");
+    const room = await (
+      await page.waitForSelector("#apartmentDock iframe")
+    ).contentFrame();
+    await page.waitForSelector("#apartmentLoad", {
+      state: "hidden",
+      timeout: 20000,
+    });
+    assert.equal(
+      await room.evaluate(() => {
+        try {
+          return parent.document.title;
+        } catch {
+          return "isolated";
+        }
+      }),
+      "isolated",
+    );
+    await page.selectOption("#budget", "1");
+    await page.fill("form textarea", "@Codex hello from group");
+    await page.click("#send");
+    await page.waitForFunction(() =>
+      current().posts.some((p) => p.who === "Codex"),
+    );
+    await room.waitForFunction(() => people[0].reaction?.talking);
+    assert.equal(await room.evaluate(() => people[0].reaction.zone), "reply");
+    assert.equal(prompts().length, 1);
+    await page.fill("form textarea", "group draft");
+    await room.evaluate(() => {
+      if (!paused) $("pause").click();
+    });
+    const poke = async (index = 0) => {
+      const xy = await room.evaluate((index) => {
+        pause(true);
+        choose(people[index], true);
+        tick(0.01, true);
+        const v = people[index].rig
+          .localToWorld(V(0, 0.62, 0.14))
+          .project(camera);
+        return [((v.x + 1) * innerWidth) / 2, ((1 - v.y) * innerHeight) / 2];
+      }, index);
+      await room.locator("canvas").click({ position: { x: xy[0], y: xy[1] } });
+    };
+    await poke();
+    const side = await privateFrame(page);
+    await side.waitForFunction(() => current()?.direct === "Codex");
+    assert.equal(
+      await side.evaluate(() => current().sourceGroup),
+      await page.evaluate(() => id),
+    );
+    assert.equal(prompts().length, 1);
+    await side.fill("form textarea", "hi privately");
+    await side.click("#send");
+    await side.waitForFunction(() =>
+      current().posts.some((p) => p.who === "Codex"),
+    );
+    await room.waitForFunction(() => people[0].reaction?.talking);
+    await side.click("#closeDirect");
+    assert.equal(await page.inputValue("form textarea"), "group draft");
+    await poke();
+    await page.waitForSelector("#privatePanel");
+    assert.equal(
+      await page.evaluate(
+        () => rooms.filter((r) => r.direct === "Codex").length,
+      ),
+      1,
+    );
+    assert.equal(prompts().length, 2);
+    await side.click("#closeDirect");
+    await poke(1);
+    await side.waitForFunction(() => current()?.direct === "Gemini");
+    await side.click("#closeDirect");
+    await poke(3);
+    await side.waitForFunction(() => current()?.direct === "Grok");
+    await side.click("#closeDirect");
+    await poke(4);
+    await room.waitForFunction(() => people[4].line?.includes("还没接入"));
+    assert.equal(await page.locator("#privatePanel").isVisible(), false);
+    assert.equal(prompts().length, 2);
+    await page.evaluate(async () => {
+      for (const name of ["DeepSeek", "Claude"])
+        await manageApi({
+          action: "add",
+          name,
+          base: "http://127.0.0.1:11434/v1",
+          model: "demo",
+          key: "",
+          role: "普通",
+          daily: 30,
+          context: 6000,
+        });
+    });
+    await page.waitForFunction(
+      () => snapshot.api?.DeepSeek && snapshot.api?.Claude,
+    );
+    for (const [slot, name] of [
+      [2, "DeepSeek"],
+      [4, "Claude"],
+    ]) {
+      await poke(slot);
+      await side.waitForFunction((who) => current()?.direct === who, name);
+      assert.ok(!(await side.evaluate(() => current().sourceGroup)));
+      await side.click("#closeDirect");
+    }
+    assert.equal(prompts().length, 2);
+    assert.equal(await page.inputValue("form textarea"), "group draft");
+    const movement = await room.evaluate(() => {
+      pause(false);
+      const start = people.map((p) => p.pos.clone());
+      const moved = new Set();
+      let onStairs = false;
+      let closest = Infinity;
+      for (let i = 0; i < 600; i++) {
+        tick(0.1, false, false);
+        for (const [n, p] of people.entries()) {
+          if (p.pos.distanceTo(start[n]) > 0.6) moved.add(n);
+          if (onSteps(p.pos)) onStairs = true;
+          for (const q of people)
+            if (q !== p) closest = Math.min(closest, p.pos.distanceTo(q.pos));
+        }
+      }
+      return { count: moved.size, onStairs, closest };
+    });
+    assert.equal(movement.count, 5);
+    assert.ok(movement.onStairs);
+    assert.ok(movement.closest > 1);
+    await page.click("#closeApartment");
+    assert.equal(await page.locator("#apartmentDock iframe").count(), 0);
+    assert.deepEqual(errors, []);
+  },
+);
+
 test("briefs open on content, keep private drafts separate and leave actions in view", async (t) => {
   const { url } = await mockChatServer(t);
   const browser = await chromium.launch({ executablePath: process.env.CHROME });

@@ -1,3 +1,4 @@
+import { apartment, apartmentAssets } from "./apartment.ts";
 import { Toolbox } from "./tools.ts";
 import { randomUUID } from "node:crypto";
 import { closeImages } from "./acp.ts";
@@ -61,6 +62,7 @@ db.exec(
 const photos = new Photos(db);
 const put = db.prepare("INSERT OR REPLACE INTO rooms VALUES(?,?)");
 const rooms = new Map<string, Table>();
+const hasApartment = !!apartmentAssets(home);
 const desktopKey = process.env.AGENT_PUB_WINDOW_KEY;
 delete process.env.AGENT_PUB_WINDOW_KEY;
 const local = !!(desktopKey && process.send && process.platform === "darwin");
@@ -170,6 +172,7 @@ function snapshot() {
           return c ? [[a, specialties[c]]] : [];
         }),
       ),
+      hasApartment,
       notebook,
       canSearch: !!process.env.AGENT_PUB_SEARCH_URL,
       versions,
@@ -547,6 +550,10 @@ const handle: RequestListener = async (req, res) => {
     return res
       .writeHead(200, { "Content-Type": "image/png" })
       .end(readFileSync(join(dir, "portraits.png")));
+  if (req.method === "GET" && path === "/apartment") {
+    await apartment(home, res);
+    return;
+  }
   if (req.method === "GET" && files.has(path)) {
     res.writeHead(200, { "Content-Type": files.get(path) + "; charset=utf-8" });
     return res.end(

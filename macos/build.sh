@@ -48,7 +48,7 @@ iconutil -c icns "$tmp/AppIcon.iconset" -o "$res/AppIcon.icns"
 cp "$runtime" "$bin/node"
 cp "$license" "$res/Node-LICENSE.txt"
 cp LICENSE "$res/LICENSE.txt"
-git ls-files -z -- 'src/*.ts' 'web/*.js' web/index.html web/style.css web/brand.png web/fish.jpg package.json | while IFS= read -r -d '' path; do
+git ls-files -z -- 'src/*.ts' 'web/*.js' web/index.html web/apartment.html web/style.css web/brand.png web/fish.jpg package.json | while IFS= read -r -d '' path; do
   [[ -f "$path" && ! -L "$path" ]]
   mkdir -p "$res/server/$(dirname "$path")"
   cp "$path" "$res/server/$path"

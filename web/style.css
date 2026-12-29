@@ -2299,6 +2299,140 @@ body:has(#desk:not([hidden])) #privatePanel {
   margin-bottom: 12px;
 }
 
+/* The apartment shares the window with one conversation at a time. */
+#modes:has(#apartmentButton:not([hidden])) #solutions {
+  grid-column: auto;
+}
+#modes #apartmentButton {
+  color: #245e74;
+  background: #dbeff2;
+}
+#modes #apartmentButton:hover {
+  background: #c5e7eb;
+}
+#apartmentDock {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: #ebf8fc;
+  border-left: 1px solid #d7e6ec;
+  width: 52%;
+  order: 3;
+}
+#apartmentDock iframe {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+}
+#apartmentDock .roomBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  background: #f5fbfd;
+  color: #224961;
+}
+#apartmentNote {
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+#closeApartment {
+  font-size: 21px;
+  line-height: 1;
+}
+#apartmentLoad {
+  position: absolute;
+  inset: 65px 0 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  color: #315b6a;
+  background: #ebf8fc;
+}
+.withApartment #privatePanel {
+  position: static;
+  width: auto;
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+}
+.withApartment.withPrivate main,
+.withApartment:not(.open) aside,
+.withApartment #online {
+  display: none;
+}
+.withApartment #menu {
+  display: block;
+}
+.withApartment.open aside {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 20;
+  display: flex;
+  box-shadow: 8px 0 24px #38302620;
+}
+.withApartment.open #menu {
+  position: fixed;
+  left: 254px;
+  background: #f6f4ee;
+  z-index: 21;
+}
+.withApartment header {
+  gap: 2px;
+  padding: 0 9px;
+}
+.withApartment #title {
+  flex: 1;
+  min-width: 0;
+}
+.withApartment .bar {
+  flex-wrap: wrap;
+}
+.withApartment #mentions {
+  flex: 1 1 115px;
+  flex-wrap: wrap;
+  max-height: 64px;
+  overflow: auto;
+}
+.withApartment #editBar {
+  flex-wrap: wrap;
+}
+@media (max-width: 960px) {
+  #apartmentDock {
+    width: 48%;
+  }
+  .withApartment header button {
+    padding: 7px;
+  }
+  .withApartment .bar {
+    gap: 3px;
+  }
+  .withApartment .bar button,
+  .withApartment .bar select {
+    padding: 7px;
+  }
+}
+@media (max-width: 760px) {
+  body.withApartment {
+    flex-direction: column;
+  }
+  .withApartment main,
+  .withApartment #privatePanel {
+    min-height: 0;
+    width: 100%;
+  }
+  #apartmentDock {
+    width: 100%;
+    height: 44dvh;
+    order: -1;
+  }
+  #apartmentDock .roomBar {
+    padding: 1px 10px;
+  }
+}
 #desk:has(#writer:not([hidden])) > :not(#writer) {
   display: none;
 }

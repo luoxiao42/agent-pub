@@ -20,7 +20,15 @@
       </div>
       <div id="modes" hidden>
         <button id="round">圆桌讨论</button><button id="edit">协作改稿</button
-        ><button id="solutions">找方案</button>
+        ><button id="solutions">找方案</button
+        ><button
+          id="apartmentButton"
+          hidden
+          aria-controls="apartmentDock"
+          aria-expanded="false"
+        >
+          潮汐公寓
+        </button>
       </div>
       <div class="top historyHead">
         <small>讨论记录</small><button id="archives" hidden>已归档</button
@@ -174,6 +182,14 @@
         <p><span id="hint"></span><span id="networkHint"></span></p>
       </footer>
     </main>
+    <div id="apartmentDock" hidden>
+      <div class="roomBar">
+        <span id="apartmentNote"></span>
+
+        <button id="closeApartment" aria-label="关闭公寓">×</button>
+      </div>
+      <div id="apartmentLoad" role="status"></div>
+    </div>
     <div id="desk" hidden>
       <div id="writer" hidden>
         <div class="deskLine">

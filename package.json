@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/server.ts",
     "test": "node --test test/*.test.ts",
-    "check": "tsc --noEmit && node --check macos/main.cjs && node --check web/app.js && node --check web/writing.js && node --check web/review.js",
+    "check": "tsc --noEmit && node --check macos/main.cjs && node --check web/app.js && node --check web/writing.js && node --check web/apartment.js && node --check scripts/prepare-apartment.mjs && node --check web/review.js",
     "format": "prettier --write src web test scripts",
     "test:ui": "node --test test/ui.mjs test/work-ui.mjs",
     "check:public": "node scripts/check-public.mjs"
