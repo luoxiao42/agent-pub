@@ -21,34 +21,50 @@ image="$tmp/image"
 app="$image/Agent Pub.app"
 bin="$app/Contents/MacOS"
 res="$app/Contents/Resources"
-mkdir -p "$bin" "$res/server" "$tmp/AppIcon.iconset"
-swiftc -target arm64-apple-macos13.5 -O macos/Launcher.swift -o "$bin/AgentPub"
+archive=electron-v45.8.2-darwin-arm64.zip
+sha=4b70082b29acbb746d1a0d4f20290ca7f988f2c07a29a2082b2b3b88bac79b1e
+if [[ -n "${ELECTRON_ZIP:-}" ]]; then
+  cp "$ELECTRON_ZIP" "$tmp/$archive"
+else
+  curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 600 --retry 2 \
+    "https://github.com/electron/electron/releases/download/v45.8.2/$archive" -o "$tmp/$archive"
+fi
+(cd "$tmp" && echo "$sha  $archive" | shasum -a 256 -c -)
+ditto -x -k "$tmp/$archive" "$tmp/runtime"
+mkdir -p "$image" "$tmp/AppIcon.iconset"
+mv "$tmp/runtime/Electron.app" "$app"
+mkdir -p "$res/app" "$res/server"
+rm "$res/default_app.asar"
+cp "$tmp/runtime/LICENSE" "$res/Electron-LICENSE.txt"
+cp "$tmp/runtime/LICENSES.chromium.html" "$res/"
+mv "$bin/Electron" "$bin/AgentPub"
+cp macos/main.cjs "$res/app/"
+echo "{\"name\":\"agent-pub\",\"productName\":\"Agent Pub\",\"version\":\"$version\",\"main\":\"main.cjs\"}" > "$res/app/package.json"
 swift macos/Icon.swift "$tmp/AppIcon.iconset"
+swiftc -target arm64-apple-macos13.5 macos/OCR.swift -o "$bin/LocalOCR"
+codesign --force --sign - --timestamp=none "$bin/LocalOCR"
+cp "$tmp/tray.png" "$res/app/"
 iconutil -c icns "$tmp/AppIcon.iconset" -o "$res/AppIcon.icns"
 cp "$runtime" "$bin/node"
 cp "$license" "$res/Node-LICENSE.txt"
 cp LICENSE "$res/LICENSE.txt"
-git ls-files -z -- 'src/*.ts' 'web/*.js' web/index.html web/style.css package.json | while IFS= read -r -d '' path; do
+git ls-files -z -- 'src/*.ts' 'web/*.js' web/index.html web/style.css web/brand.png web/fish.jpg package.json | while IFS= read -r -d '' path; do
   [[ -f "$path" && ! -L "$path" ]]
   mkdir -p "$res/server/$(dirname "$path")"
   cp "$path" "$res/server/$path"
 done
-cat > "$app/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.agentpub.desktop</string>
-<key>CFBundleExecutable</key><string>AgentPub</string>
-<key>CFBundleName</key><string>Agent Pub</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>$version</string>
-<key>LSMinimumSystemVersion</key><string>13.5</string>
-<key>LSUIElement</key><true/>
-<key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
+plist="$app/Contents/Info.plist"
+plutil -remove ElectronAsarIntegrity "$plist"
+plutil -replace CFBundleIdentifier -string dev.agentpub.desktop "$plist"
+plutil -replace CFBundleExecutable -string AgentPub "$plist"
+plutil -replace CFBundleIconFile -string AppIcon.icns "$plist"
+for key in CFBundleName CFBundleDisplayName; do plutil -replace "$key" -string "Agent Pub" "$plist"; done
+for key in CFBundleVersion CFBundleShortVersionString; do plutil -replace "$key" -string "$version" "$plist"; done
+plutil -replace LSMinimumSystemVersion -string 13.5 "$plist"
 plutil -lint "$app/Contents/Info.plist"
+for nested in "$app"/Contents/Frameworks/*.framework "$app"/Contents/Frameworks/*.app; do
+  codesign --force --sign - --timestamp=none "$nested"
+done
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
 if [[ $# == 1 ]]; then

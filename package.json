@@ -1,6 +1,6 @@
 {
   "name": "agent-pub-local",
-  "version": "1.0.2",
+  "version": "1.7.0",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/server.ts",
     "test": "node --test test/*.test.ts",
-    "check": "tsc --noEmit && node --check web/app.js && node --check web/review.js",
+    "check": "tsc --noEmit && node --check macos/main.cjs && node --check web/app.js && node --check web/review.js",
     "format": "prettier --write src web test scripts",
     "test:ui": "node --test test/ui.mjs test/work-ui.mjs",
     "check:public": "node scripts/check-public.mjs"

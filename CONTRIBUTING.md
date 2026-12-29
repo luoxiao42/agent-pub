@@ -23,7 +23,7 @@ npm run test:ui
 - `src/room.ts` 管理发言权、预算、未读消息、取消和轮转。新增成员需要同步调整多人轮换和前端名单。
 - `src/work.ts` 维护工作阶段、独立提交、逐行合稿与版本。调整流程时请回归 `test/work.test.ts` 和 `test/work-ui.mjs`，确保未公开的阶段结果不会出现在 SSE 快照中。
 - `src/cli.ts` 把一次调用规范化成回答及会话 ID。适配器必须支持取消、超时和失败后的明确状态。禁止拼接 shell 命令，禁止自动批准执行，避免将原始日志显示给用户。
-- `src/server.ts` 将每个房间持久化为 SQLite 中的一行。浏览器通过 POST 发指令，通过 SSE 接收完整快照。协议仅供单用户使用。手机配对在 `src/mobile.ts`，限流在 `src/limits.ts`，人设在 `src/profiles.ts`。
+- `src/server.ts` 将每个房间持久化为 SQLite 中的一行。浏览器通过 POST 发指令，通过 SSE 接收完整快照。协议仅供单用户使用。限流在 `src/limits.ts`，人设在 `src/profiles.ts`。
 - `test/room.test.ts` 覆盖纯调度逻辑。`test/ui.mjs` 用临时模拟 CLI 驱动真实页面。
 
 提交问题时请包含操作系统、Node 与两款 CLI 版本、最小复现步骤和经过脱敏的错误。不要提交登录链接、令牌、数据库或原始诊断日志。

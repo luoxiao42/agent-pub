@@ -20,3 +20,17 @@ jobs:
       - run: npm test
       - run: ./node_modules/.bin/playwright install --with-deps chromium
       - run: npm run test:ui
+  windows-package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Package and check Windows x64 application
+        shell: pwsh
+        run: |
+          .\windows\install.ps1 -BuildOnly
+          $dir = 'dist\Agent Pub-win-x64'
+          if (!(Test-Path "$dir\Agent Pub.exe")) { throw "Missing application" }
+          & "$dir\node.exe" --check "$dir\resources\app\main.cjs"
+          if ($LASTEXITCODE) { throw "Invalid launcher" }
+          & "$dir\node.exe" --check "$dir\resources\server\src\server.ts"

@@ -20,6 +20,8 @@ test(
 const args=process.argv.slice(2);
 if(args.includes("--version")){console.log("mock");process.exit()}
 const codex=args.includes("exec");
+if(codex&&args.includes("--effort"))process.exit(9);
+if(!codex&&args[args.indexOf("--reasoning-effort")+1]!=="low")process.exit(9);
 const p=require("node:fs").readFileSync(codex?0:args.at(-1),"utf8");
 if(args.some(a=>a.includes("当前阶段"))||(!codex&&!args.includes("--prompt-file")))process.exit(8);
 const stage=p.match(/当前阶段【(.+?)】/)[1];
@@ -61,7 +63,6 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
         env: {
           ...process.env,
           PORT: port,
-          PUB_MOBILE_IP: "",
           AGENT_PUB_SEARCH_URL:
             "http://127.0.0.1:" + lookup.address().port + "/search",
           AGENT_PUB_HOME: home,

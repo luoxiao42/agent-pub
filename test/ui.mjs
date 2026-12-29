@@ -5,22 +5,37 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-// No developer credentials or live vendor requests in CI.
-test(
-  "desktop and mobile: chat, persona, memory, guest, pairing and revocation",
-  { timeout: 45000 },
-  async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), "pub-test-"));
-    const cli = join(dir, "mock");
-    writeFileSync(
-      cli,
-      `#!/usr/bin/env node
+async function mockChatServer(t) {
+  const dir = mkdtempSync(join(tmpdir(), "pub-test-"));
+  const cli = join(dir, "mock");
+  writeFileSync(
+    cli,
+    `#!/usr/bin/env node
  const args=process.argv.slice(2)
  if(process.env.SHOULD_BE_PRIVATE||process.env.PUB_TLS_KEY||process.env.AGENT_PUB_SEARCH_URL)process.exit(2);
  if(args.includes('--version')){console.log('mock');process.exit()}
+ if(args[0]==="usage"){console.log(JSON.stringify({sessionId:args[1],turns:[{totalTokens:900},{endedAt:new Date().toISOString(),inputTokens:12,outputTokens:6,totalTokens:18,primaryModelId:"mock-grok"}]}));process.exit()}
+ if(args.includes("acp")||args.includes("stdio")){
+ const lines=require("node:readline").createInterface({input:process.stdin});
+ const send=msg=>console.log(JSON.stringify({jsonrpc:"2.0",...msg}));
+ lines.on("line",line=>{
+ const {id,method,params}=JSON.parse(line);
+ if(method==="initialize")send({id,result:{agentCapabilities:{promptCapabilities:{image:true}}}});
+ else if(method==="session/new")send({id,result:{sessionId:"isolated"}});
+ else if(method==="session/prompt"){
+ const block=params.prompt[1];
+ if(block.type!=="image"||!block.data.startsWith("/9j/")||block.mimeType!=="image/jpeg")process.exit(11);
+ send({method:"session/update",params:{sessionId:"isolated",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:args.includes("acp")?"Gemini saw image":"Grok saw image"}}}});
+ send({id,result:{stopReason:"end_turn"}});
+ }
+ });
+ return;
+ }
+ const effort=args.includes("--prompt-file")?"--reasoning-effort":"--effort";
+ if(!args.includes(effort)||args[args.indexOf(effort)+1]!=="low")process.exit(9);
  const body=require("node:fs").readFileSync(args.includes("--prompt-file")?args.at(-1):0,"utf8")
  if(!body.includes("群主")||args.some(arg=>arg.includes("群主")))process.exit(3)
  if(args.includes('--model')){
@@ -29,62 +44,87 @@ test(
  else if(args.includes('exec')){
  console.log(JSON.stringify({type:'thread.started',thread_id:'mock-id'}))
  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'first reply'}}))
- console.log(JSON.stringify({type:'turn.completed'}))
+ console.log(JSON.stringify({type:'turn.completed',model:'mock-codex',usage:{input_tokens:100,cached_input_tokens:30,output_tokens:21}}))
+ }else if(args.includes('streaming-json')){
+ if(!args.includes('web_search')||!body.includes('自行判断是否需要搜索'))process.exit(7)
+ for(const e of [...(body.includes('check this')?[{type:'tool_call',toolCallId:'lookup',rawInput:{variant:'WebSearch'}},{type:'tool_call_update',toolCallId:'lookup',status:'completed',rawOutput:{action:{query:'site:x.com example'}}}]:[]),{type:'text',data:'second reply'},{type:'end',stopReason:'end_turn'}])console.log(JSON.stringify(e))
  }else if(args.includes('--session-id'))console.log('second reply')
  else process.exit(1)
  `,
-      { mode: 0o700 },
-    );
-    const port = String(24000 + Math.floor(Math.random() * 16000));
-    const url = "http://127.0.0.1:" + port;
-    const cert = join(dir, "cert.pem"),
-      key = join(dir, "key.pem");
-    execFileSync(
-      "openssl",
-      [
-        "req",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-x509",
-        "-days",
-        "1",
-        "-subj",
-        "/CN=127.0.0.1",
-        "-keyout",
-        key,
-        "-out",
-        cert,
-      ],
-      { stdio: "ignore" },
-    );
-    const remote = "https://127.0.0.1:" + (Number(port) + 1);
-    const server = spawn(process.execPath, ["src/server.ts"], {
-      env: {
-        ...process.env,
-        DEEPSEEK_API_KEY: "",
-        SHOULD_BE_PRIVATE: "private-test-value",
-        AGENT_PUB_SEARCH_URL: "",
-        PORT: port,
-        PUB_MOBILE_PORT: String(Number(port) + 1),
-        PUB_MOBILE_IP: "127.0.0.1",
-        PUB_TLS_KEY: key,
-        PUB_TLS_CERT: cert,
-        PUB_MOBILE_ORIGIN: remote,
-        AGENT_PUB_HOME: dir,
-        CODEX_BIN: cli,
-        GROK_BIN: cli,
-        AGY_BIN: cli,
-      },
+    { mode: 0o700 },
+  );
+  const port = String(24000 + Math.floor(Math.random() * 16000));
+  const url = "http://127.0.0.1:" + port;
+  const server = spawn(process.execPath, ["src/server.ts"], {
+    env: {
+      ...process.env,
+      DEEPSEEK_API_KEY: "",
+      SHOULD_BE_PRIVATE: "private-test-value",
+      AGENT_PUB_SEARCH_URL: "",
+      PORT: port,
+      AGENT_PUB_HOME: dir,
+      CODEX_BIN: cli,
+      GROK_BIN: cli,
+      AGY_BIN: cli,
+    },
+  });
+  t.after(async () => {
+    server.kill();
+    if (server.exitCode === null && server.signalCode === null)
+      await once(server, "exit");
+    rmSync(dir, { recursive: true, force: true });
+  });
+  server.stderr.pipe(process.stderr);
+  await once(server.stdout, "data");
+  return { url };
+}
+
+test(
+  "parallel CLI image delivery, reattach and mention filter",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
     });
-    t.after(async () => {
-      server.kill();
-      if (server.exitCode === null && server.signalCode === null)
-        await once(server, "exit");
-      rmSync(dir, { recursive: true, force: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(url);
+    await page.waitForSelector("#ideas");
+    await page.evaluate(() => {
+      window.seenStages = [];
+      events.addEventListener("stages", (e) =>
+        window.seenStages.push(...Object.values(JSON.parse(e.data).stages)),
+      );
     });
-    server.stderr.pipe(process.stderr);
-    await once(server.stdout, "data");
+    await page.setInputFiles("#photoFile", "web/fish.jpg");
+    await page.waitForSelector("#photoMode:enabled");
+    await page.selectOption("#budget", "group");
+    assert.match(await page.innerText("#photoHint"), /并发收图/);
+    await page.click("#send");
+    await page.getByText("Gemini saw image").waitFor();
+    await page.getByText("Grok saw image").waitFor();
+    await page.getByText("first reply").waitFor();
+    const seen = await page.evaluate(() => window.seenStages);
+    for (const stage of ["连接中", "正在看图", "正在输入"])
+      assert.ok(seen.includes(stage), stage);
+    await page.getByText("重新附图").click();
+    await page.waitForSelector("#photoMode:enabled");
+    await page.fill("form textarea", "@Grok 看看");
+    assert.deepEqual(
+      await page.evaluate(() => readersFor(photoDrafts.get(id))),
+      ["Grok"],
+    );
+    await page.click("#removePhoto");
+  },
+);
+// No developer credentials or live vendor requests in CI.
+test(
+  "desktop chat, persona, memory, guest, token usage and local-only access",
+  { timeout: 45000 },
+  async (t) => {
+    const { url } = await mockChatServer(t);
     for (const path of ["/action", "/mobile", "/providers"]) {
       const res = await fetch(url + path, {
         method: "POST",
@@ -112,6 +152,7 @@ test(
     await page.goto(url);
     await page.waitForSelector("#ideas");
     assert.equal(await page.inputValue("#budget"), "free");
+    assert.ok(await page.isChecked("#chatWeb"));
     await page.fill("form textarea", "claude");
     await page.evaluate(() => {
       const field = document.querySelector("form textarea");
@@ -163,28 +204,58 @@ test(
     await page.click("#send");
     await page.getByText("first reply").waitFor();
     assert.equal(await page.locator(".text b").count(), 0);
+    const original = await page.locator(".msg").first().elementHandle();
     await page.fill("form textarea", "插话");
     await page.getByText("正在输入", { exact: false }).waitFor();
     await page.fill("form textarea", "");
     await page.getByText("继续", { exact: true }).click();
     await page.getByText("second reply").waitFor();
+    assert.ok(await original.evaluate((node) => node.isConnected));
+    assert.ok(await page.isChecked("#chatWeb"));
+    assert.equal(
+      await page.evaluate(() => current().posts.at(-1).evidence.used),
+      false,
+    );
+    await page.click("#usage");
+    await page.click('[data-range="room"]');
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".usageSummary strong")?.textContent === "139",
+    );
+    assert.match(await page.innerText("#usageBody"), /mock-grok/);
+    assert.match(await page.innerText("#usageBody"), /mock-codex/);
+    await page.click("#usagePanel .close");
+    await page.uncheck("#chatWeb");
     await page.reload();
     await page.getByText("本轮结束").waitFor();
     await page.click("#new");
     await page.waitForSelector("#ideas");
     await page.selectOption("#budget", "2");
+    assert.equal(await page.isChecked("#chatWeb"), false);
     await page.click("[data-name=Grok]");
     await page.keyboard.type("test");
     await page.click("#send");
     await page.getByText("second reply").waitFor();
+    assert.equal(
+      await page.evaluate(() => current().posts.at(-1).evidence),
+      undefined,
+    );
     await page.getByText("暂停", { exact: true }).click();
     await page.getByText("已暂停", { exact: true }).waitFor();
+    await page.click("#manage");
+    await page.fill("#historySearch", "second reply");
+    assert.ok(await page.locator(".historyRow input:disabled").count());
+    await page.click("#historyManager .close");
     page.once("dialog", (d) => d.accept());
     await page.click("#more");
     await page.click("#delete");
     await page.getByText("first reply").waitFor();
     await page.click("#settings");
     await page.click("[data-member=Gemini] summary b");
+    const sample = page.locator("[data-member=Gemini] .voiceSample");
+    assert.match(await sample.innerText(), /八个人/);
+    await sample.locator("button").click();
+    assert.match(await sample.innerText(), /放大/);
     const length = page.locator(
       "[data-member=Gemini] select[aria-label=建议字数]",
     );
@@ -197,6 +268,7 @@ test(
       "[data-member=Gemini] .fields select:first-of-type",
       "大肥鱼",
     );
+    assert.match(await sample.innerText(), /吃啥/);
     await page.fill("[data-member=Gemini] textarea", "只说方言");
     await page.fill("#memory", "记得掌柜");
     await page.check("#asDefault");
@@ -258,106 +330,20 @@ test(
     await page.waitForFunction(() =>
       snapshot.rooms.some((r) => r.work?.source === "desktop-only-document"),
     );
-    const phone = await browser.newPage({
-      ignoreHTTPSErrors: true,
-      viewport: { width: 375, height: 760 },
-      hasTouch: true,
-    });
-    phone.setDefaultTimeout(6000);
-    assert.equal((await phone.request.get(remote + "/events")).status(), 401);
-    await phone.goto(remote);
-    await phone.waitForSelector("input[name=code]");
-    await page.click("#mobile");
-    await page.click("#pair");
-    await page.waitForFunction(() =>
-      document.querySelector("#phone pre").textContent.includes("https"),
-    );
-    const code = (await page.innerText("#phone pre")).trim().split("\n").at(-1);
-    await phone.fill("[name=code]", code);
-    await phone.click("button");
-    await phone.getByText("hello from guest").waitFor();
-    assert.equal(
-      await phone.evaluate(() => snapshot.rooms.some((r) => !!r.work)),
-      false,
-    );
-    assert.equal(
-      await phone.evaluate(() =>
-        JSON.stringify(snapshot).includes("desktop-only-document"),
-      ),
-      false,
-    );
-    assert.equal(
-      await phone.evaluate(() =>
-        JSON.stringify(snapshot).includes("mock-gemini"),
-      ),
-      false,
-    );
-    assert.equal(await phone.evaluate(() => snapshot.versions.Grok), "已检测");
-    assert.equal(
-      (
-        await phone.request.post(remote + "/action", {
-          data: { action: "work" },
-          headers: { Origin: remote },
-        })
-      ).status(),
-      403,
-    );
-    assert.equal(
-      (
-        await phone.request.post(remote + "/pair", {
-          form: { code },
-          headers: { Origin: remote },
-        })
-      ).status(),
-      403,
-    );
-    assert.equal(
-      (
-        await phone.request.post(remote + "/mobile", {
-          data: {},
-          headers: { Origin: remote },
-        })
-      ).status(),
-      403,
-    );
-    await phone.selectOption("#budget", "0");
-    await phone.fill("form textarea", "from phone");
-    await phone.click("#send");
-    await page.getByText("from phone", { exact: true }).waitFor();
-    await page.click("#pair");
-    await page.waitForFunction(
-      (previous) =>
-        !document.querySelector("#phone pre").textContent.includes(previous),
-      code,
-    );
-    const secondCode = (await page.innerText("#phone pre"))
-      .trim()
-      .split("\n")
-      .at(-1);
-    const other = await browser.newContext({ ignoreHTTPSErrors: true });
-    const pair = await other.request.post(remote + "/pair", {
-      form: { code: secondCode },
-      headers: { Origin: remote },
-      maxRedirects: 0,
-    });
-    assert.equal(pair.status(), 303);
-    await page.click("#pair");
-    await page.getByText("已配对两个浏览器", { exact: false }).waitFor();
-    assert.equal(
-      (
-        await phone.request.post(remote + "/providers", {
-          data: {},
-          headers: { Origin: remote },
-        })
-      ).status(),
-      404,
-    );
-    await page.click("#revoke");
-    await page.getByText("已断开所有手机").waitFor();
-    assert.equal((await other.request.get(remote + "/events")).status(), 401);
-    await other.close();
-    assert.equal((await phone.request.get(remote + "/events")).status(), 401);
-    await page.click("#phone .close");
+    assert.equal(await page.locator("#mobile, #phone").count(), 0);
+    for (const path of ["/pair", "/mobile"]) {
+      assert.equal(
+        (
+          await page.request.post(url + path, {
+            headers: { Origin: url },
+            data: {},
+          })
+        ).status(),
+        404,
+      );
+    }
+    await page.click("#new");
+    await page.waitForSelector("#ideas");
     await page.click("#api");
     await page.fill("#apiForm [name=name]", "Kimi");
     await page.fill("#apiForm [name=key]", "test-credential");
@@ -417,6 +403,13 @@ test(
     await page.reload();
     await page.getByText("part two", { exact: true }).waitFor();
     assert.equal(await page.inputValue("#budget"), "free");
+    await page.click("#usage");
+    await page.click('[data-range="room"]');
+    await page.waitForFunction(() =>
+      document.querySelector("#usageBody")?.textContent.includes("kimi-test"),
+    );
+    assert.match(await page.innerText("#usageBody"), /55/);
+    await page.click("#usagePanel .close");
     await page.locator(".excerpt").last().click();
     await page.click("#api");
     page.once("dialog", (d) => d.accept());
@@ -464,6 +457,140 @@ test(
     page.setDefaultTimeout(4000);
     await page.goto("http://127.0.0.1:" + port);
     await page.getByText("先请一位 AI 入座吧").waitFor();
+    for (const name of ["临时一", "临时二", "保留"]) {
+      await page.click("#more");
+      await page.click("#rename");
+      await page.fill("#roomName", name);
+      await page.click("#saveName");
+      await page.locator("nav .active", { hasText: name }).waitFor();
+      if (name !== "保留") await page.click("#new");
+    }
+    for (const event of ["paste", "drop"]) {
+      await page.evaluate((type) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 32;
+        canvas.getContext("2d").fillRect(0, 0, 16, 16);
+        const png = Uint8Array.from(
+          atob(canvas.toDataURL().split(",")[1]),
+          (c) => c.charCodeAt(0),
+        );
+        const data = new DataTransfer();
+        data.items.add(new File([png], "example.png", { type: "image/png" }));
+        input.dispatchEvent(
+          type === "paste"
+            ? new ClipboardEvent(type, {
+                clipboardData: data,
+                bubbles: true,
+                cancelable: true,
+              })
+            : new DragEvent(type, {
+                dataTransfer: data,
+                bubbles: true,
+                cancelable: true,
+              }),
+        );
+      }, event);
+      await page.waitForSelector("#photoMode:enabled");
+      assert.match(
+        await page.getAttribute("#photoThumb", "src"),
+        /^data:image\/jpeg/,
+      );
+      await page.click("#removePhoto");
+    }
+    assert.equal(await page.inputValue("form textarea"), "");
+    await page.evaluate(() => document.querySelector("form").requestSubmit());
+    assert.equal(await page.evaluate(() => current().posts.length), 0);
+    await page.locator("nav button", { hasText: "临时一" }).click();
+    await page.click("#more");
+    await page.click("#pinRoom");
+    await page
+      .locator("nav button:first-child.pinned", { hasText: "临时一" })
+      .waitFor();
+    await page.locator("nav button", { hasText: "保留" }).click();
+    await page.click("#manage");
+    await page.fill("#historySearch", "临时");
+    await page.check("#historyAll");
+    await page.click("#historyArchive");
+    await page.waitForSelector("nav button:nth-child(2)", {
+      state: "detached",
+    });
+    await page.reload();
+    await page.click("#archives");
+    assert.equal(await page.locator(".historyRow").count(), 2);
+    await page.check("#historyAll");
+    await page.click("#historyArchive");
+    await page
+      .locator("nav button:first-child.pinned", { hasText: "临时一" })
+      .waitFor();
+    await page.click("nav button:first-child");
+    await page.click("#more");
+    await page.click("#archiveRoom");
+    await page.waitForSelector("#archives");
+    await page.click("#archives");
+    await page.click(".historyRow button");
+    await page.locator("#title", { hasText: "已归档" }).waitFor();
+    await page.click("#more");
+    await page.click("#archiveRoom");
+    await page.waitForSelector("nav button.pinned");
+    await page.locator("nav button", { hasText: "保留" }).click();
+    await page.setInputFiles("#photoFile", "web/fish.jpg");
+    await page.waitForSelector("#photoMode:enabled");
+    await page.selectOption("#budget", "0");
+    await page.click("#send");
+    await page.waitForSelector(".postPhoto");
+    const photoUrl = await page.getAttribute(".postPhoto", "src");
+    await page.waitForFunction(
+      () => document.querySelector(".postPhoto")?.naturalWidth === 1024,
+    );
+    await page.click(".postPhoto");
+    await page.click("#photoViewer .close");
+    const conflict = await page.evaluate(async () => {
+      const items = rooms.map(({ id, updated }) => ({ id, updated }));
+      items[2].updated--;
+      return (
+        await fetch("/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "deleteMany", items }),
+        })
+      ).status;
+    });
+    assert.equal(conflict, 409);
+    await page.reload();
+    await page.waitForSelector("nav button:nth-child(3)");
+    await page.fill("form textarea", "保留草稿");
+    await page.click("#manage");
+    await page.check("#historyAll");
+    await page.fill("#historySearch", "临时");
+    assert.ok(await page.isDisabled("#historyDelete"));
+    await page.check("#historyAll");
+    assert.equal(await page.innerText("#historySelected"), "已选 2 项");
+    page.once("dialog", (d) => d.dismiss());
+    await page.click("#historyDelete");
+    assert.equal(await page.locator("nav button").count(), 3);
+    page.once("dialog", (d) => d.accept());
+    await page.click("#historyDelete");
+    await page.waitForSelector("nav button:nth-child(2)", {
+      state: "detached",
+    });
+    assert.equal(await page.inputValue("form textarea"), "保留草稿");
+    await page.click("#manage");
+    await page.check("#historyAll");
+    let warning = "";
+    page.once("dialog", (d) => {
+      warning = d.message();
+      return d.accept();
+    });
+    await page.click("#historyDelete");
+    await page.locator("nav .active", { hasText: "新话题" }).waitFor();
+    assert.match(warning, /草稿/);
+    assert.equal(
+      await page.evaluate(async (url) => (await fetch(url)).status, photoUrl),
+      404,
+    );
+    await page.reload();
+    await page.getByText("先请一位 AI 入座吧").waitFor();
+    assert.equal(await page.locator("nav button").count(), 1);
     await page.click("#ideas button");
     await page.fill("#apiForm [name=name]", "Demo");
     await page.fill("#apiForm [name=base]", "http://127.0.0.1:11434/v1");
@@ -473,7 +600,240 @@ test(
     await page.click("#apply");
     await page.waitForSelector("[data-name=Demo]");
     await page.getByText("来，开桌聊聊").waitFor();
+    await page.evaluate(() => {
+      const room = {
+        ...current(),
+        id: "history",
+        posts: Array.from({ length: 250 }, (_, i) => ({
+          who: "你",
+          text: String(i),
+          time: Date.now(),
+        })),
+      };
+      room.posts[249].quote = 0;
+      rooms.push(room);
+      select(room.id);
+    });
+    assert.equal(await page.locator(".msg").count(), 100);
+    await page.getByText("加载更早的消息").click();
+    assert.equal(await page.locator(".msg").count(), 200);
+    await page.click(".excerpt");
+    assert.equal(await page.locator(".msg .text").first().textContent(), "0");
+    await page.evaluate(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["draft"], "demo.md"));
+      document.dispatchEvent(new DragEvent("drop", { dataTransfer }));
+    });
+    await page.waitForSelector("#brief[open]");
+    assert.equal(await page.inputValue("#source"), "draft");
     server.stdin.end();
     assert.equal((await closed)[0], 0);
   },
 );
+test(
+  "HD image can go out before OCR, late text stays out of the composer",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(url);
+    await page.waitForSelector("#ideas");
+    await page.selectOption("#budget", "group");
+    const gate = Promise.withResolvers();
+    await page.route("**/ocr", async (route) => {
+      await gate.promise;
+      await route.fulfill({ body: "old OCR" });
+    });
+    await page.evaluate(() => {
+      snapshot.canOCR = true;
+      const c = document.createElement("canvas");
+      c.width = 2400;
+      c.height = 900;
+      c.toBlob((blob) =>
+        attachPhoto(new File([blob], "test.png", { type: "image/png" })),
+      );
+    });
+    await page.waitForFunction(
+      () => document.querySelector("#photoThumb").naturalWidth === 1280,
+    );
+    assert.match(await page.innerText("#photoHint"), /正在识字/);
+    await page.check("#highQuality");
+    await page.waitForFunction(
+      () => document.querySelector("#photoThumb").naturalWidth === 2048,
+    );
+    await page.selectOption("#photoMode", "text");
+    await page.click("#send");
+    assert.match(await page.innerText("#photoHint"), /识别完成后/);
+    await page.selectOption("#photoMode", "auto");
+    await page.click("#send");
+    await page.getByText("Grok saw image").waitFor();
+    const response = page.waitForResponse("**/ocr");
+    gate.resolve();
+    await (await response).finished();
+    assert.ok(await page.isHidden("#photoTray"));
+    assert.equal(await page.inputValue("#photoText"), "");
+  },
+);
+
+test(
+  "direct conversation locks the recipient, preserves its own settings and renders a search receipt",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(url);
+    await page.waitForSelector("#ideas");
+    await page.click("#direct");
+    await page.click('#directList [data-who="Grok"]');
+    await page.waitForFunction(() => current()?.direct === "Grok");
+    assert.ok(await page.isHidden("#budget"));
+    assert.ok(await page.isHidden("#modes"));
+    await page.fill("form textarea", "@Gemini check this");
+    await page.click("#send");
+    await page.getByText("second reply", { exact: true }).waitFor();
+    assert.deepEqual(
+      await page.evaluate(() => current().posts.map((p) => p.who)),
+      ["你", "Grok"],
+    );
+    await page.getByText(/网页搜 X · 完成 1 次/).waitFor();
+    await page.uncheck("#chatWeb");
+    await page.click("#settings");
+    assert.equal(await page.locator("#cards details:visible").count(), 1);
+    assert.ok(
+      await page.isDisabled("#cards details:visible input[type=checkbox]"),
+    );
+    await page.click("#panel .close");
+    await page.reload();
+    await page.waitForSelector("nav .active");
+    assert.ok(!(await page.isChecked("#chatWeb")));
+    await page.click("#new");
+    await page.waitForSelector("#budget");
+    assert.ok(await page.isChecked("#chatWeb"));
+  },
+);
+
+test(
+  "avatar paste stays local, can be cropped, persisted and removed",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t);
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(url);
+    await page.waitForSelector("#ideas");
+    const requests = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST") requests.push(r.url());
+    });
+    await page.click("#self");
+    await page.evaluate(async () => {
+      const c = document.createElement("canvas");
+      c.width = 400;
+      c.height = 200;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#00ff00";
+      ctx.fillRect(0, 0, 200, 200);
+      const data = new DataTransfer();
+      data.items.add(
+        new File([await new Promise((r) => c.toBlob(r))], "test.png", {
+          type: "image/png",
+        }),
+      );
+      document.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await page.waitForSelector("#avatarCrop");
+    await page.locator("#avatarX").press("Home");
+    await page.click("#saveAvatar");
+    await page.reload();
+    await page.waitForSelector("#ideas");
+    assert.deepEqual(requests, []);
+    assert.equal(
+      await page.evaluate(async () => {
+        const img = new Image();
+        img.src = localStorage.getItem("pub.myAvatar.1");
+        await img.decode();
+        return [
+          img.width,
+          img.height,
+          document.querySelector("#self i").textContent,
+        ].join();
+      }),
+      "256,256,",
+    );
+    await page.selectOption("#budget", "0");
+    await page.fill("form textarea", "memo");
+    await page.click("#send");
+    await page.waitForSelector(".msg .myPortrait");
+    assert.ok(await page.isHidden("#photoTray"));
+    await page.click(".msg .myPortrait");
+    await page.setInputFiles("#avatarFile", "web/fish.jpg");
+    await page.waitForSelector("#avatarCrop");
+    await page.click("#clearAvatar");
+    await page.click("#saveAvatar");
+    assert.equal(await page.innerText(".msg .myPortrait"), "我");
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("pub.myAvatar.1")),
+      null,
+    );
+    assert.equal(
+      await page.evaluate(() => {
+        const avatar = portrait("DeepSeek", "大肥鱼");
+        document.body.append(avatar);
+        return (
+          getComputedStyle(avatar).backgroundImage.includes("fish.jpg") &&
+          avatar.offsetWidth === avatar.offsetHeight
+        );
+      }),
+      true,
+    );
+  },
+);
+
+test("three-day starters rotate without making requests or overwriting drafts", async (t) => {
+  const { url } = await mockChatServer(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  await page.waitForSelector("#ideas .lead");
+  const lead = page.locator("#ideas .lead");
+  const original = await lead.innerText();
+  await page.evaluate(() => {
+    const next = topicPeriod() + 1;
+    window.topicPeriod = () => next;
+    refreshIdeas();
+  });
+  assert.notEqual(await lead.innerText(), original);
+  await lead.click();
+  const draft = await page.inputValue("form textarea");
+  assert.match(draft, /^@/);
+  await page.click("#ideas .shuffle");
+  await lead.click();
+  assert.equal(await page.inputValue("form textarea"), draft);
+  assert.equal(await page.evaluate(() => current().posts.length), 0);
+  const request = page.waitForRequest(
+    (q) => q.url().endsWith("/action") && q.postDataJSON().action === "send",
+  );
+  await page.click("#send");
+  assert.equal((await request).postDataJSON().opening, true);
+});

@@ -4,6 +4,7 @@ import { mentions, type Table } from "./room.ts";
 
 type Task = {
   who: string;
+  opening: boolean;
   seen: number;
   evidence?: Evidence;
   controller: AbortController;
@@ -11,6 +12,7 @@ type Task = {
   parts: Bubble[];
   timer?: NodeJS.Timeout;
   human?: boolean;
+  truncated?: boolean;
   sent: number;
   error?: string;
 };
@@ -22,7 +24,9 @@ export class Parallel {
   attempted = new Map<string, number>();
   failed = new Set<string>();
   errors: string[] = [];
+  waitingForPicture: string[] = [];
   order = 0;
+  needsHuman = false;
   constructor(table: Table) {
     this.table = table;
   }
@@ -31,10 +35,12 @@ export class Parallel {
   }
   clear() {
     for (const task of this.tasks.values()) this.drop(task);
+    this.waitingForPicture = [];
     this.r.active = [];
     this.attempted.clear();
     this.failed.clear();
     this.errors = [];
+    this.needsHuman = false;
   }
   drop(task: Task) {
     this.tasks.delete(task.who);
@@ -77,17 +83,27 @@ export class Parallel {
     r.burst = [...this.tasks.values()].some((t) => t.sent > 0);
     this.table.save();
   }
-  begin(targets: string[], all: boolean) {
+  begin(targets: string[], all: boolean, opening = false) {
     const r = this.r;
     r.phase = "busy";
     r.note = "";
     r.until = 0;
     r.queue = [];
+    // A group round has a fixed roster, even when someone mentions another member.
+    const photo = r.posts.at(-1)?.photo;
+    if (photo?.readers.length && !photo.ocr.trim()) {
+      this.waitingForPicture = targets.filter(
+        (a) => !photo.readers.includes(a),
+      );
+      for (const who of photo.readers) this.launch(who);
+      return this.sync();
+    }
+    for (const who of targets) this.launch(who, opening);
+    if (r.group || opening) return this.sync();
     const width = Math.min(
       r.left,
       all ? r.members.length : Math.max(3, targets.length),
     );
-    for (const who of targets) this.launch(who);
     while (this.tasks.size < width) {
       if (!this.pick([])) break;
     }
@@ -110,9 +126,10 @@ export class Parallel {
     this.launch(who);
     return true;
   }
-  launch(who: string) {
+  launch(who: string, opening = false) {
     const task: Task = {
       who,
+      opening,
       seen: this.r.posts.length,
       controller: new AbortController(),
       parts: [],
@@ -133,11 +150,28 @@ export class Parallel {
     try {
       const reply = await table.chat(who, controller.signal);
       task.evidence = reply.evidence;
+      task.truncated =
+        reply.truncated || (!!r.direct && reply.text.length > 50000);
       if (!this.current(task)) return;
       const raw = reply.text.trim();
-      task.parts = bubbles(r, raw, seen);
+      task.parts = r.group
+        ? [
+            {
+              text:
+                raw === "[PASS]" || raw === "[SILENT]"
+                  ? "本轮跳过"
+                  : r.direct
+                    ? raw.slice(0, 50000)
+                    : raw
+                        .replace(/^\[NEED_HUMAN\]\s*/, "")
+                        .replaceAll("|||", "\n")
+                        .trim()
+                        .slice(0, 5000) || "请群主决定",
+            },
+          ]
+        : bubbles(r, raw, seen);
       task.human = raw.startsWith("[NEED_HUMAN]");
-      if (task.human)
+      if (task.human && !r.group)
         task.parts = [
           { text: task.parts.map((p) => p.text).join("\n") || "请群主决定" },
         ];
@@ -165,11 +199,13 @@ export class Parallel {
         this.errors.push(who + " · " + task.error);
       }
     } else {
-      if (!task.sent && r.posts.length > seen) part.quote ??= seen - 1;
+      if (r.free && !task.sent && r.posts.length > seen)
+        part.quote ??= seen - 1;
       if (r.posts.at(-1)?.who === who && r.posts.at(-1)?.text === part.text)
         return this.table.end("发言重复，本轮结束");
       r.posts.push({
         ...part,
+        ...(task.truncated && !task.parts.length ? { truncated: true } : {}),
         ...(!task.sent && task.evidence ? { evidence: task.evidence } : {}),
         who,
         time: Date.now(),
@@ -177,13 +213,22 @@ export class Parallel {
         role: r.profiles[who].role,
       });
       task.sent++;
-      if (task.human) return this.table.end("等待你决定");
-      if (task.parts.length) this.later(task);
+      for (const member of this.waitingForPicture.splice(0))
+        this.launch(member);
+      if (task.human) {
+        if (!r.group) return this.table.end("等待你决定");
+        this.needsHuman = true;
+      }
+      if (task.parts.length) {
+        this.table.stages.set(who, "正在输入");
+        this.later(task);
+      }
     }
     if (!task.parts.length) {
       this.tasks.delete(who);
       r.left--;
     }
+    if (r.group) return this.advance();
     // Start a listener on the first bubble, without waiting for the rest.
     const tags = part ? mentions(r, part.text) : [];
     if (
@@ -192,10 +237,20 @@ export class Parallel {
       [...this.tasks.values()].filter((t) => !t.ready).length < 3
     )
       this.pick(tags);
+    // Listeners start together once the host has actually asked the question.
+    if (part && task.opening && task.sent === 1) {
+      while (this.tasks.size < 3 && this.pick([])) {}
+    }
     this.advance();
   }
   advance() {
     const r = this.r;
+    if (!this.tasks.size && this.waitingForPicture.length)
+      return this.table.end(this.errors.join(" · ") || "没有收到图片描述");
+    if (r.group && !this.tasks.size) {
+      const note = this.needsHuman ? "等待你决定" : "本轮结束";
+      return this.table.end([note, ...this.errors].join(" · "));
+    }
     if (!this.tasks.size && !this.pick([])) {
       return this.table.end(
         this.errors.join(" · ") ||

@@ -198,6 +198,11 @@ function sourceList(info, open = false) {
     el(
       "summary",
       info.tool +
+        (info.completed ? " · 完成 " + info.completed + " 次" : "") +
+        (info.failed ? " · 失败 " + info.failed + " 次" : "") +
+        (info.elapsed
+          ? " · 本次调用 " + (info.elapsed / 1000).toFixed(1) + " 秒"
+          : "") +
         " · " +
         (info.sources.length ? info.sources.length + " 条来源" : "未返回链接"),
     ),

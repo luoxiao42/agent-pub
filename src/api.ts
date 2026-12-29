@@ -1,3 +1,4 @@
+import { tokens as readTokens } from "./usage.ts";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -13,6 +14,7 @@ export type Provider = {
   model: string;
   role: Profile["role"];
   daily: number;
+  vision?: boolean;
   context: number;
 };
 export function parseProvider(input: Provider): Provider {
@@ -60,6 +62,7 @@ export function parseProvider(input: Provider): Provider {
     name,
     base: url.href.replace(/\/+$/, "").replace(/\/chat\/completions$/, ""),
     model: model.trim(),
+    ...(input.vision === true ? { vision: true } : {}),
     key,
     role,
     daily,
@@ -88,9 +91,10 @@ export function deepEvidence(message: {
     .filter(Boolean);
   return evidence(
     "DeepSeek 联网",
-    searches.length > 0 || citations.length > 0,
+    searches.length > 0,
     message.content,
     [...citations, ...searches.flatMap((s) => s.sources ?? [])],
+    searches.length,
   );
 }
 export class Providers {
@@ -148,6 +152,7 @@ export class Providers {
         name,
         {
           model: p.model,
+          vision: p.vision === true,
           daily: p.daily,
           context: p.context,
           env: name === this.envName,
@@ -156,9 +161,19 @@ export class Providers {
       ]),
     );
   }
-  run: Runner = async (who, prompt, _id, signal, maxTokens = 768, web) => {
+  run: Runner = async (
+    who,
+    prompt,
+    _id,
+    signal,
+    maxTokens,
+    web,
+    image,
+    progress,
+  ) => {
     const p = this.items.get(who);
     if (!p) throw Error("API 成员未配置");
+    if (image && !p.vision) throw Error("没有开启图片输入");
     const day = String(
       this.db.prepare("SELECT date('now','localtime') AS d").get()!.d,
     );
@@ -185,10 +200,26 @@ export class Providers {
         redirect: "error",
         body: JSON.stringify({
           model: p.model,
-          messages: [{ role: "user", content: prompt }],
+          messages: [
+            {
+              role: "user",
+              content: image
+                ? [
+                    { type: "text", text: prompt },
+                    {
+                      type: "image_url",
+                      image_url: {
+                        url:
+                          "data:image/jpeg;base64," + image.toString("base64"),
+                      },
+                    },
+                  ]
+                : prompt,
+            },
+          ],
           stream: false,
           ...(allowSearch ? { tools: [{ type: "deepseek_web_search" }] } : {}),
-          max_tokens: maxTokens,
+          max_tokens: maxTokens ?? 1024,
           ...(new URL(url).origin === "https://api.deepseek.com"
             ? { thinking: { type: "disabled" } }
             : {}),
@@ -218,6 +249,7 @@ export class Providers {
           ")",
       );
     }
+    progress?.("正在输入");
     const reader = response.body?.getReader();
     let result;
     try {
@@ -239,19 +271,27 @@ export class Providers {
         who + (ctrl.aborted ? " · 超时或已取消" : " · 响应过长或非 JSON 格式"),
       );
     }
-    if (result?.choices?.[0]?.finish_reason === "length")
-      throw Error(who + " · 输出被截断");
+    const truncated = result?.choices?.[0]?.finish_reason === "length";
     const text = result?.choices?.[0]?.message?.content;
-    if (typeof text !== "string" || !text.trim())
-      throw Error(who + " · 没有收到 Chat Completions 文本回复");
-    const tokens = result.usage?.total_tokens;
+    const usage = readTokens(result.usage);
+    const tokens = usage?.total ?? 0;
     if (!signal.aborted && Number.isSafeInteger(tokens) && tokens > 0)
       this.db
         .prepare("UPDATE daily_api SET tokens=tokens+? WHERE day=? AND name=?")
         .run(tokens, day, who);
+    if (
+      truncated &&
+      (maxTokens !== undefined || typeof text !== "string" || !text.trim())
+    )
+      throw Error(who + " · 输出被截断");
+    if (typeof text !== "string" || !text.trim())
+      throw Error(who + " · 没有收到 Chat Completions 文本回复");
     return {
       id: "",
       text: text.trim(),
+      ...(truncated ? { truncated: true } : {}),
+      usage,
+      model: p.model,
       ...(allowSearch
         ? { evidence: deepEvidence(result.choices[0].message) }
         : {}),

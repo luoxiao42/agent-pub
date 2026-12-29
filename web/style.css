@@ -332,7 +332,7 @@ footer p {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#mobile {
+#usage {
   color: #766856;
 }
 .portrait {
@@ -474,8 +474,7 @@ dialog button {
   background: #eeeae1;
 }
 #apply,
-#import,
-#pair {
+#import {
   background: #302e29;
   color: white;
 }
@@ -527,6 +526,26 @@ details input[type="checkbox"] {
   width: 35%;
   min-width: 80px;
   flex: 1;
+}
+.voiceSample {
+  background: #f6f3ec;
+  color: #403a31;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  line-height: 1.6;
+  font-size: 14px;
+}
+.voiceSample small {
+  display: block;
+  margin-bottom: 5px;
+  color: #756b5e;
+}
+.voiceSample button {
+  float: right;
+  font-size: 12px;
+  margin-left: 8px;
+  padding: 2px 8px;
 }
 #cards,
 .actions {
@@ -1251,4 +1270,447 @@ body:has(#desk:not([hidden])) #title {
   resize: vertical;
   background: white;
   font-size: 14px;
+}
+#usagePanel {
+  width: min(94vw, 780px);
+}
+.usageTabs {
+  display: flex;
+  gap: 6px;
+}
+.usageTabs [aria-pressed="true"] {
+  background: #302e29;
+  color: white;
+}
+.usageSummary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 20px 0 12px;
+}
+.usageSummary strong {
+  font-size: 32px;
+  letter-spacing: -1px;
+}
+.usageSummary small {
+  margin-left: auto;
+}
+.usageScroll {
+  overflow: auto;
+}
+.usageScroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.usageScroll td,
+.usageScroll th {
+  padding: 11px 8px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid #eae5dd;
+}
+.usageScroll th {
+  background: #f6f4ee;
+  color: #756b5e;
+  font-size: 13px;
+}
+.usageScroll :is(td, th):first-child {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 126px;
+  max-width: 210px;
+}
+.usageScroll small {
+  display: block;
+  color: #756b5e;
+}
+.usageScroll td:nth-child(5) {
+  font-weight: 650;
+}
+.historyHead {
+  margin-bottom: -10px;
+}
+.historyHead small {
+  margin-top: 0;
+}
+#manage {
+  color: #665641;
+  font-weight: 600;
+}
+#historyManager {
+  width: min(94%, 640px);
+}
+#historyManager[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: min(80dvh, 680px);
+}
+#historyManager label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 14px;
+}
+#historyManager input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: #514435;
+  flex: none;
+}
+#historyRows {
+  flex: 1;
+  overflow: auto;
+  border-block: 1px solid #eae6dc;
+}
+.historyRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-radius: 10px;
+  padding: 0 8px;
+}
+.historyRow:has(:checked) {
+  background: #f3eee3;
+}
+.historyRow label {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0;
+}
+.historyRow label:has(:disabled) {
+  cursor: default;
+  color: #756f65;
+}
+.historyRow label div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.historyRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #655f55;
+}
+#historyTip:empty {
+  display: none;
+}
+#historyDelete:enabled {
+  background: #a73726;
+  color: white;
+}
+#roomName {
+  width: 100%;
+  margin: 4px 0 16px;
+}
+@media (max-height: 720px) {
+  aside {
+    gap: 9px;
+    padding-block: 14px;
+  }
+  .historyHead {
+    margin-bottom: -5px;
+  }
+  #people {
+    max-height: 30vh;
+    padding-top: 8px;
+  }
+  #people div {
+    margin: 7px 6px;
+  }
+  nav button {
+    padding-block: 9px;
+  }
+}
+nav .pinned::before {
+  content: "置顶";
+  font-size: 11px;
+  color: #86502b;
+  background: #f3e1cb;
+  border-radius: 5px;
+  padding: 2px 4px;
+  margin-right: 6px;
+}
+.historyHead {
+  gap: 0;
+}
+.historyHead small {
+  margin-right: auto;
+}
+.historyHead button {
+  padding-inline: 7px;
+}
+#historyManager #historyScope {
+  margin-left: auto;
+  font-size: 13px;
+}
+#tools .actions {
+  flex-wrap: wrap;
+}
+h2 img {
+  border-radius: 10px;
+}
+#apiForm input[name="vision"] {
+  width: auto;
+}
+#addPhoto {
+  padding: 6px;
+  display: flex;
+}
+#photoTray {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  background: #f7f5f0;
+  padding: 8px;
+  border-radius: 12px;
+  margin-bottom: 6px;
+}
+#photoTray > div {
+  flex: 1;
+  min-width: 0;
+}
+#photoTray summary {
+  min-height: 24px;
+  font-size: 12px;
+}
+#photoTray select {
+  padding: 5px;
+  background: white;
+  margin-right: 8px;
+}
+#photoText {
+  height: 72px;
+  background: white;
+  padding: 6px;
+}
+#photoThumb,
+.postPhoto {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  cursor: zoom-in;
+  border-radius: 8px;
+  display: block;
+}
+.postPhoto {
+  width: min(100%, 245px);
+  height: 140px;
+  object-position: left;
+  margin: 6px 0;
+}
+#photoViewer {
+  width: fit-content;
+  max-width: 94vw;
+}
+#largePhoto {
+  display: block;
+  max-width: 85vw;
+  max-height: 76vh;
+  margin-top: 8px;
+}
+#people span.live {
+  color: #176654;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#people span.live::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: #309979;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: 2px;
+}
+#qualityLabel {
+  font-size: 13px;
+  color: #584e43;
+  margin-right: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#qualityLabel input {
+  accent-color: #795029;
+  vertical-align: middle;
+}
+.newChats {
+  display: grid;
+  grid-template-columns: 1fr 68px;
+  gap: 8px;
+}
+#direct,
+#rights,
+#chooseRoot {
+  border: 1px solid #d9d5ca;
+  font-weight: 600;
+}
+#directList button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 14px;
+  border-bottom: 1px solid #eeebe3;
+}
+#directList small {
+  margin-left: auto;
+}
+#directList i {
+  flex-shrink: 0;
+}
+#permissions,
+#request,
+#directPicker {
+  width: min(536px, 94vw);
+}
+#ruleList label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  border-bottom: 1px solid #efede7;
+  padding: 6px 0;
+}
+#ruleList select {
+  width: 155px;
+  margin: 0;
+}
+#folder {
+  overflow-wrap: anywhere;
+}
+#approval {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #f9eed3;
+  border-radius: 12px;
+  margin: 8px 0;
+  padding: 6px 14px;
+  font-size: 14px;
+}
+#reviewAction,
+#acceptAction,
+#saveRules {
+  background: #30362d;
+  color: white;
+}
+#changes del,
+#changes ins,
+#actionDetail {
+  display: block;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-decoration: none;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: #f4f3ef;
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  max-height: 26vh;
+  overflow: auto;
+}
+#changes del mark {
+  background: #ffcfc9;
+}
+#changes ins mark {
+  background: #bbebc9;
+}
+.fishPortrait,
+.myPortrait,
+#avatarPreview {
+  width: 42px;
+  height: 42px;
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px #302e291c;
+}
+.fishPortrait {
+  background-image: url("/fish.jpg");
+}
+.myPortrait,
+#avatarPreview {
+  background-color: #d5e6da;
+  color: #295747;
+  cursor: pointer;
+}
+#self {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  margin-bottom: -12px;
+}
+#self small {
+  margin-left: auto;
+}
+#avatarEditor {
+  width: min(410px, 94vw);
+}
+#pickAvatar {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 8px auto;
+  font-weight: 600;
+}
+#avatarPreview {
+  width: 144px;
+  height: 144px;
+  font-size: 44px;
+}
+#avatarCrop label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 80px 1fr;
+  font-size: 13px;
+}
+#avatarCrop input {
+  accent-color: #416954;
+  margin: 0;
+}
+#saveAvatar {
+  color: white;
+  background: #30362d;
+}
+@media (max-width: 760px) {
+  .fishPortrait,
+  .myPortrait {
+    width: 36px;
+    height: 36px;
+  }
+}
+#ideas .lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #f6ecdd;
+  border-color: transparent;
+  font-weight: 600;
+}
+#ideas .lead i {
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+#ideas .shuffle {
+  border-color: transparent;
+  color: #367460;
+}
+#ideas button:hover {
+  background: #eee9de;
 }

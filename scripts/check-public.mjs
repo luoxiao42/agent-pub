@@ -9,6 +9,28 @@ const files = git("ls-files", "-s", "-z")
   .toString()
   .split("\0")
   .filter(Boolean);
+const screenshots = new Map([
+  [
+    "docs/dinner-en.jpg",
+    "812796abf23a91cabc42d71be2e87e5bb699cadc0f50f66698a34681ff06bccd",
+  ],
+  [
+    "docs/dinner.jpg",
+    "89ebcd5791dc64a955bdcc49d0f23cc3c8a5115e4663f9ea25d84087cbe56a46",
+  ],
+  [
+    "docs/family.jpg",
+    "d2c5713bfd84082950d4e0a256bbd8274c93df22819c38bf198a61db1ceddb2e",
+  ],
+  [
+    "docs/money.jpg",
+    "3f1d88162a6395cb86d59a83e7ad4d95860f73a522403d7a1f6f0ced3367fdaf",
+  ],
+  [
+    "docs/puppy.jpg",
+    "9d99bc41c639722318952716ad3e5cdec5c304cf59eb9a83692ea023eb07bd74",
+  ],
+]);
 const expected = new Set([
   ".github/workflows/check.yml",
   ".gitignore",
@@ -21,14 +43,21 @@ const expected = new Set([
   "tsconfig.json",
   "package.json",
   "package-lock.json",
-  "docs/mobile.md",
-  "docs/demo.png",
+  "README.en.md",
+  "docs/guide.md",
+  ...screenshots.keys(),
   "scripts/check-public.mjs",
-  "macos/Launcher.swift",
+  "macos/main.cjs",
   "macos/Icon.swift",
+  "macos/OCR.swift",
   "macos/build.sh",
   "docs/mac.md",
   "web/index.html",
+  "web/fish.jpg",
+  "web/brand.png",
+  "windows/build.mjs",
+  "windows/install.ps1",
+  "docs/windows.md",
   "web/review.js",
   "web/app.js",
   "web/style.css",
@@ -76,15 +105,27 @@ for (const entry of files) {
     continue;
   }
   const bytes = git("cat-file", "blob", hash);
-  if (path === "docs/demo.png") {
+  if (path === "web/brand.png") {
     if (
       createHash("sha256").update(bytes).digest("hex") !==
-      "05e7ec97be017f00f04ccd37f7b48e8bb713974e00ae5740ba70948c061b9328"
+      "18117bea12ad62147572718d547522d1a9fa98540870b314dff0d3c778ea9d03"
     )
-      reject(
-        "review demo image and metadata before changing its checksum",
-        path,
-      );
+      reject("review brand before changing checksum", path);
+    continue;
+  }
+  if (path === "web/fish.jpg") {
+    if (
+      createHash("sha256").update(bytes).digest("hex") !==
+      "c0cd8608b412852bc369e8561b10958a22da1e101e1beca4d30f1b965f721400"
+    )
+      reject("review fish avatar before updating checksum", path);
+    continue;
+  }
+  if (screenshots.has(path)) {
+    if (
+      createHash("sha256").update(bytes).digest("hex") !== screenshots.get(path)
+    )
+      reject("review screenshot and metadata before updating checksum", path);
     continue;
   }
   if (bytes.includes(0) || !Buffer.from(bytes.toString()).equals(bytes)) {

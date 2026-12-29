@@ -195,3 +195,34 @@ test("research uses per-member tools; moderator stays offline and receives sourc
   assert.equal(r.work.status, "done");
   assert.equal(r.posts.length, 5);
 });
+
+test("search status ignores citations alone, repeated completions and unmatched calls", () => {
+  assert.equal(
+    deepEvidence({
+      content: "answer",
+      annotations: [{ url_citation: { url: "https://example.org" } }],
+    }).used,
+    false,
+  );
+  const done = {
+    type: "tool_call_update",
+    toolCallId: "x",
+    status: "completed",
+  };
+  const report = decodeGrok(
+    stream(
+      {
+        type: "tool_call",
+        toolCallId: "x",
+        rawInput: { variant: "WebSearch" },
+      },
+      done,
+      done,
+      { ...done, toolCallId: "unknown" },
+      { type: "text", data: "ok" },
+      { type: "end", stopReason: "end_turn" },
+    ),
+    "id",
+  ).evidence;
+  assert.equal(report.completed, 1);
+});

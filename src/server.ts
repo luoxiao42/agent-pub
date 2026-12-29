@@ -1,3 +1,8 @@
+import { Toolbox } from "./tools.ts";
+import { randomUUID } from "node:crypto";
+import { closeImages } from "./acp.ts";
+import { Photos, canOCR, recognize, decodePhoto } from "./photos.ts";
+import { Usage } from "./usage.ts";
 import { specialties, type Channel } from "./research.ts";
 import { search } from "./search.ts";
 import {
@@ -9,9 +14,14 @@ import {
 } from "./work.ts";
 import { deepSearch, Providers, parseProvider, type Provider } from "./api.ts";
 import { apiProfiles, builtin, defaults } from "./profiles.ts";
-import { agents, validateProfiles, presets, type Agent } from "./profiles.ts";
+import {
+  agents,
+  validateProfiles,
+  presets,
+  voices,
+  type Agent,
+} from "./profiles.ts";
 import { Limits } from "./limits.ts";
-import { mobileGateway } from "./mobile.ts";
 import {
   createServer,
   type RequestListener,
@@ -28,7 +38,7 @@ import {
 import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { run, version } from "./cli.ts";
+import { run, version, warmPicture } from "./cli.ts";
 import { spawnSync } from "node:child_process";
 import { createRoom, Table, type Room } from "./room.ts";
 
@@ -48,9 +58,32 @@ const db = new DatabaseSync(join(dir, "rooms.sqlite"));
 db.exec(
   "PRAGMA locking_mode=EXCLUSIVE; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,data TEXT); BEGIN EXCLUSIVE; COMMIT",
 );
+const photos = new Photos(db);
 const put = db.prepare("INSERT OR REPLACE INTO rooms VALUES(?,?)");
 const rooms = new Map<string, Table>();
-const clients = new Map<ServerResponse, boolean>();
+const desktopKey = process.env.AGENT_PUB_WINDOW_KEY;
+delete process.env.AGENT_PUB_WINDOW_KEY;
+const local = !!(desktopKey && process.send && process.platform === "darwin");
+const boxes = new Map<string, Toolbox>();
+let picker: { key: string; finish: (path: string) => void } | undefined;
+process.on("message", (m: { key: string; path: string }) => {
+  if (picker && m?.key === picker.key) picker.finish(m.path);
+});
+function pick() {
+  if (!local || picker) throw Error("请先关闭其他选择窗口");
+  const key = randomUUID();
+  return new Promise<string>((resolve) => {
+    const timer = setTimeout(() => finish(""), 120000);
+    function finish(path: string) {
+      clearTimeout(timer);
+      picker = undefined;
+      resolve(path);
+    }
+    picker = { key, finish };
+    process.send!({ kind: "choose", key });
+  });
+}
+const clients = new Set<ServerResponse>();
 const jobs = new Map<string, Workshop>();
 const versions: Record<string, string | null> = {
   Codex: version("Codex"),
@@ -87,7 +120,13 @@ const available = agents.filter((a) => versions[a]);
 const channel = (a: string): Channel | undefined =>
   builtin.find((b) => b === a) ??
   (deepSearch(providers.items.get(a)) ? "DeepSeek" : undefined);
+const vision = () =>
+  available.filter(
+    (a) =>
+      builtin.some((b) => b === a) || providers.items.get(a)?.vision === true,
+  );
 const limits = new Limits();
+const usage = new Usage(db);
 const limited = limits.wrap((a, ...args) =>
   builtin.some((b) => b === a) ? run(a, ...args) : providers.run(a, ...args),
 );
@@ -111,51 +150,128 @@ function restoreProfiles(saved: Room["profiles"]) {
   for (const a of agents) if (saved[a]) profiles[a] = saved[a];
   return profiles;
 }
-function snapshot(remote = false) {
+function snapshot() {
   return (
     "data: " +
     JSON.stringify({
-      research: remote
-        ? {}
-        : Object.fromEntries(
-            available.flatMap((a) => {
-              const c = channel(a);
-              return c ? [[a, specialties[c]]] : [];
-            }),
-          ),
-      canSearch: !remote && !!process.env.AGENT_PUB_SEARCH_URL,
-      versions: remote
-        ? Object.fromEntries(
-            Object.entries(versions).map(([a, v]) => [a, v ? "已检测" : null]),
-          )
-        : versions,
-      api: remote
-        ? Object.fromEntries([...providers.items.keys()].map((a) => [a, {}]))
-        : providers.publicInfo(),
+      local,
+      research: Object.fromEntries(
+        available.flatMap((a) => {
+          const c = channel(a);
+          return c ? [[a, specialties[c]]] : [];
+        }),
+      ),
+      canSearch: !!process.env.AGENT_PUB_SEARCH_URL,
+      versions,
+      api: providers.publicInfo(),
       presets,
+      voices,
       portraits,
+      vision: vision(),
+      canOCR,
       rooms: Array.from(rooms.values())
-        .filter((t) => !remote || !t.r.work)
-        .map(({ r }) => ({
-          ...r,
-          sessions: undefined,
-          work: r.work ? { ...r.work, pending: undefined } : undefined,
-        }))
-        .sort((a, b) => b.updated - a.updated),
+
+        .map((table) => {
+          const r = table.r;
+          return {
+            ...r,
+            permissions: boxes.get(r.id)?.view(),
+            stages: table.status(),
+            sessions: undefined,
+            work: r.work ? { ...r.work, pending: undefined } : undefined,
+          };
+        })
+        .sort(
+          (a, b) =>
+            Number(a.archived) - Number(b.archived) ||
+            Number(b.pinned) - Number(a.pinned) ||
+            b.updated - a.updated,
+        ),
     }) +
     "\n\n"
   );
 }
-function broadcast() {
-  const data = snapshot();
-  let mobileData;
-  for (const [client, remote] of clients)
-    client.write(remote ? (mobileData ??= snapshot(true)) : data);
+function publish(data: string) {
+  for (const client of clients) {
+    if (client.destroyed || client.writableEnded) {
+      clients.delete(client);
+      continue;
+    }
+    try {
+      client.write(data);
+    } catch {
+      clients.delete(client);
+      client.destroy();
+    }
+  }
 }
-function add(r: Room, launch = false) {
+function broadcast() {
+  if (clients.size) publish(snapshot());
+}
+usage.onUpdate = () => publish("event: usage\ndata: {}\n\n");
+function changeHistory(
+  ids: Set<string>,
+  operation: "deleteMany" | "archive" | "restore" = "deleteMany",
+) {
+  const changes = new Map<string, Room>();
+  if (operation !== "deleteMany")
+    for (const key of ids) {
+      const r = rooms.get(key)!.r;
+      changes.set(key, {
+        ...r,
+        archived: operation === "archive",
+        updated: Math.max(Date.now(), r.updated + 1),
+      });
+    }
+  const replacement = [...rooms.values()].some(
+    ({ r }) =>
+      !r.work && (ids.has(r.id) ? operation === "restore" : !r.archived),
+  )
+    ? undefined
+    : fresh();
+  const remove = db.prepare("DELETE FROM rooms WHERE id=?");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const key of ids) {
+      const change = changes.get(key);
+      if (change) {
+        put.run(key, JSON.stringify(change));
+        continue;
+      }
+      remove.run(key);
+      usage.remove(key);
+      photos.remove(key);
+    }
+    if (replacement) put.run(replacement.id, JSON.stringify(replacement));
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  for (const key of ids) {
+    const change = changes.get(key);
+    if (change) {
+      if (operation === "archive") boxes.get(key)?.revoke();
+      Object.assign(rooms.get(key)!.r, change);
+      continue;
+    }
+    rooms.get(key)?.cancel();
+    jobs.delete(key);
+    boxes.delete(key);
+    rooms.delete(key);
+  }
+  if (replacement) add(replacement, false, true);
+  broadcast();
+  return [...rooms.values()].sort((a, b) => b.r.updated - a.r.updated)[0].r.id;
+}
+function add(r: Room, launch = false, persisted = false) {
+  let savedCount = r.posts.length;
   const save = () => {
     r.updated = Math.max(r.updated + 1, Date.now());
     put.run(r.id, JSON.stringify(r));
+    if (desktop && r.posts.length > savedCount && r.posts.at(-1)?.who !== "你")
+      console.log("reply");
+    savedCount = r.posts.length;
     broadcast();
   };
   r.profiles = restoreProfiles(r.profiles);
@@ -168,8 +284,23 @@ function add(r: Room, launch = false) {
     r.active = [];
     r.until = 0;
   }
-  const t = new Table(r, limited, save);
+  const runner = usage.track(r.id, limited);
+  const box = r.direct && local ? new Toolbox() : undefined;
+  if (box) {
+    boxes.set(r.id, box);
+    box.notify = () => {
+      if (db.isOpen && rooms.has(r.id)) save();
+    };
+  }
+  const t = new Table(r, box ? box.wrap(r, runner) : runner, save);
+  t.notify = () =>
+    publish(
+      "event: stages\ndata: " +
+        JSON.stringify({ id: r.id, stages: t.status() }) +
+        "\n\n",
+    );
   t.channel = channel;
+  t.photoData = (key) => photos.get(key);
   t.context = (a) => providers.items.get(a)?.context || 18000;
   rooms.set(r.id, t);
   if (r.work) {
@@ -177,18 +308,20 @@ function add(r: Room, launch = false) {
     jobs.set(r.id, job);
     if (launch) void job.start();
   }
-  if (!r.posts.length) save();
+  if (!persisted && !r.posts.length) save();
   return r.id;
 }
 for (const row of db.prepare("SELECT data FROM rooms").all())
   add({ ...createRoom("新话题"), ...JSON.parse(String(row.data)) });
-if (![...rooms.values()].some((t) => !t.r.work)) add(fresh());
+if (![...rooms.values()].some((t) => !t.r.work && !t.r.archived)) add(fresh());
 const heartbeat = setInterval(() => {
-  for (const client of clients.keys()) client.write(": keep-alive\n\n");
+  publish(": keep-alive\n\n");
 }, 25000);
 heartbeat.unref();
 const files = new Map([
   ["/", "text/html"],
+  ["/brand.png", "image/png"],
+  ["/fish.jpg", "image/jpeg"],
   ["/review.js", "text/javascript"],
   ["/app.js", "text/javascript"],
   ["/style.css", "text/css"],
@@ -287,19 +420,49 @@ async function manage(
   }
 }
 const handle: RequestListener = async (req, res) => {
-  const remote = "encrypted" in req.socket;
   const path = req.url || "";
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   );
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  if (req.method === "GET" && /^\/photos\/[a-f0-9-]{36}$/.test(path)) {
+    const bytes = photos.get(path.slice(8));
+    if (!bytes) return res.writeHead(404).end();
+    return res.writeHead(200, { "Content-Type": "image/jpeg" }).end(bytes);
+  }
+  if (
+    req.method === "POST" &&
+    path === "/ocr" &&
+    canOCR &&
+    req.headers["content-type"] === "image/jpeg"
+  ) {
+    try {
+      let raw = "";
+      req.setEncoding("ascii");
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 3300000) throw Error();
+      }
+      return res
+        .writeHead(200, { "Content-Type": "text/plain;charset=utf-8" })
+        .end(await recognize(decodePhoto(raw)));
+    } catch {
+      return res.writeHead(400).end();
+    }
+  }
+  if (req.method === "GET" && path.startsWith("/usage?")) {
+    const room = new URLSearchParams(path.slice(7)).get("room");
+    if (!room || !rooms.has(room)) return res.writeHead(404).end();
+    return res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(usage.summary(room)));
+  }
   if (
     path === "/search" &&
-    !remote &&
     req.method === "POST" &&
     req.headers.origin === "http://" + host &&
     req.headers["content-type"] === "application/json" &&
@@ -334,21 +497,6 @@ const handle: RequestListener = async (req, res) => {
     return res
       .writeHead(200, { "Content-Type": "image/png" })
       .end(readFileSync(join(dir, "portraits.png")));
-  if (
-    path === "/mobile" &&
-    req.method === "POST" &&
-    req.headers["content-type"] === "application/json"
-  ) {
-    const result = mobile?.command(
-      req.headers["x-mode"] === "revoke" ? "revoke" : "pair",
-    ) || {
-      message:
-        "远程访问未开启。请参照 README 配置私网 HTTPS，或在手机上用 SSH 本地转发到 127.0.0.1:" +
-        port +
-        "。",
-    };
-    return res.end(JSON.stringify(result));
-  }
   if (req.method === "GET" && files.has(path)) {
     res.writeHead(200, { "Content-Type": files.get(path) + "; charset=utf-8" });
     return res.end(
@@ -362,8 +510,9 @@ const handle: RequestListener = async (req, res) => {
   }
   if (req.method === "GET" && path === "/events") {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
-    clients.set(res, remote);
-    res.write(snapshot(remote));
+    res.on("error", () => clients.delete(res));
+    clients.add(res);
+    res.write(snapshot());
     res.on("close", () => clients.delete(res));
     return;
   }
@@ -378,13 +527,14 @@ const handle: RequestListener = async (req, res) => {
     req.setEncoding("utf8");
     for await (const chunk of req) {
       data += chunk;
-      if (data.length > 180000) throw Error();
+      if (data.length > 3500000) throw Error();
     }
     const {
       id,
       action,
       text,
       budget,
+      opening,
       web,
       quote,
       guest,
@@ -393,26 +543,93 @@ const handle: RequestListener = async (req, res) => {
       members,
       index,
       asDefault,
+      items,
       observed,
+      photo,
       work,
       judge,
       n,
       keep,
+      rules,
+      mcp,
+      choose,
+      key,
+      yes,
     } = JSON.parse(data);
     const table = rooms.get(id);
     let active = id;
     const job = jobs.get(id);
     const working =
       job && ["running", "paused"].includes(job.table.r.work!.status);
-    if (
-      remote &&
-      (job ||
-        ["work", "revision", "blind", "finalize", "handoff"].includes(action))
-    )
-      return res.writeHead(403).end();
-
-    if (action === "new") active = add(fresh());
-    else if (!table) throw Error();
+    if (photo && (action !== "send" || guest || table?.r.work))
+      throw Error("请先切换到普通聊天发送图片");
+    const box = boxes.get(id);
+    if (box && table && action === "permissions") {
+      if (table.r.phase !== "idle") throw Error("请先结束本轮再更改权限");
+      const root = choose
+        ? await pick()
+        : Object.keys(rules).some((x) => x !== "page")
+          ? box.root
+          : "";
+      if (choose && !root) throw Error("请先选择一个项目目录");
+      if (
+        rooms.get(id) !== table ||
+        table.r.phase !== "idle" ||
+        table.r.updated !== observed
+      )
+        throw Error("请先重新打开权限设置");
+      box.configure(root, rules, mcp);
+      table.r.sessions = {};
+      table.save();
+    } else if (box && table && action === "approve") {
+      if (table.r.phase !== "busy") throw Error("请先确认本轮仍在进行");
+      box.decide(key, yes);
+    } else if (action === "warm" && table && !table.r.work) {
+      for (const who of table.r.members)
+        if (
+          available.includes(who) &&
+          !limits.active.has(who) &&
+          (limits.blocked.get(who) || 0) <= Date.now()
+        )
+          warmPicture(who);
+    } else if (action === "direct") {
+      if (!available.includes(text)) throw Error("请先连接这位成员");
+      const r = fresh();
+      r.direct = text;
+      r.members = [text];
+      r.next = text;
+      r.free = false;
+      r.title = "新私聊";
+      active = add(r);
+    } else if (action === "new") active = add(fresh());
+    else if (
+      action === "deleteMany" ||
+      action === "archive" ||
+      action === "restore"
+    ) {
+      if (!Array.isArray(items) || !items.length) throw Error();
+      const keys = new Set<string>();
+      for (const item of items) {
+        if (typeof item?.id !== "string" || keys.has(item.id)) throw Error();
+        const r = rooms.get(item.id)?.r;
+        if (
+          !r ||
+          item.updated !== r.updated ||
+          (action === "archive" && r.archived) ||
+          (action === "restore" && !r.archived) ||
+          r.phase !== "idle" ||
+          (r.work && ["running", "paused"].includes(r.work.status))
+        ) {
+          res
+            .writeHead(409)
+            .end("有话题已变化或尚未结束，本次没有修改任何记录。请重新选择。");
+          return;
+        }
+        keys.add(item.id);
+      }
+      const fallback = changeHistory(keys, action);
+      active = rooms.has(id) ? id : fallback;
+    } else if (!table) throw Error();
     else if (
       observed !== undefined &&
       observed !== table.r.updated &&
@@ -427,12 +644,18 @@ const handle: RequestListener = async (req, res) => {
         "forget",
         "delete",
         "pin",
+        "pinRoom",
+        "unpinRoom",
         "skip",
         "continue",
       ].includes(action)
     )
       return res.writeHead(409).end("群聊刚刚更新，请确认最新内容后重试");
-    else if (action === "work" || action === "blind") {
+    else if (action === "pinRoom" || action === "unpinRoom") {
+      table.r.pinned = action === "pinRoom";
+      table.save();
+    } else if (action === "work" || action === "blind") {
+      if (table.r.direct) throw Error("请先切换到群聊");
       const spec =
         action === "blind"
           ? createBlind(table.r, n, judge)
@@ -464,9 +687,25 @@ const handle: RequestListener = async (req, res) => {
         void job.start();
       else if (action === "send") job.instruct(text);
       else if (action !== "freeze") throw Error("工作区 · 请先结束当前任务");
-    } else if (action === "send" && typeof text === "string")
-      table.send(text, budget, quote, guest, !remote && web === true);
-    else if (action === "configure") {
+    } else if (action === "send" && typeof text === "string") {
+      if (box?.pending) throw Error("请先处理权限请求");
+      if (table.r.direct && (!available.includes(table.r.direct) || guest))
+        throw Error("请先确认私聊成员可用");
+      if (photo)
+        photos.attach(table.r, photo, vision(), (attachment) =>
+          table.send(text, budget, quote, undefined, false, attachment),
+        );
+      else
+        table.send(
+          text,
+          budget,
+          quote,
+          guest,
+          web === true,
+          undefined,
+          opening === true,
+        );
+    } else if (action === "configure") {
       if (
         !Array.isArray(members) ||
         !members.length ||
@@ -476,15 +715,27 @@ const handle: RequestListener = async (req, res) => {
         memory.length > 1600
       )
         throw Error();
+      if (
+        table.r.direct &&
+        (asDefault ||
+          members.length !== 1 ||
+          members[0] !== table.r.direct ||
+          !table.r.members.length)
+      )
+        throw Error("请先另开私聊");
       const checked = validateProfiles(profiles);
       if (asDefault === true)
         db.prepare("INSERT OR REPLACE INTO preferences VALUES (1,?)").run(
           JSON.stringify(checked),
         );
       table.configure(members, checked, memory);
-    } else if (action === "forget")
+    } else if (action === "forget") {
       table.configure(table.r.members, table.r.profiles, "", true);
-    else if (
+      if (box) {
+        box.revoke();
+        broadcast();
+      }
+    } else if (
       action === "pin" &&
       Number.isInteger(index) &&
       table.r.posts[index]
@@ -506,7 +757,8 @@ const handle: RequestListener = async (req, res) => {
       table.pause();
     else if (
       action === "freeze" &&
-      (table.r.phase === "wait" || (table.r.free && table.r.phase === "busy"))
+      (table.r.phase === "wait" ||
+        ((table.r.free || table.r.group) && table.r.phase === "busy"))
     )
       table.pause("正在输入，已暂停");
     else if (
@@ -516,16 +768,7 @@ const handle: RequestListener = async (req, res) => {
       void table.start();
     else if (action === "delete") {
       if (working) job!.stop();
-      jobs.delete(id);
-      table.cancel();
-      db.prepare("DELETE FROM rooms WHERE id=?").run(id);
-      rooms.delete(id);
-      if (![...rooms.values()].some((t) => !t.r.work)) add(fresh());
-      active =
-        [...rooms.values()]
-          .filter((t) => !remote || !t.r.work)
-          .sort((a, b) => b.r.updated - a.r.updated)[0]?.r.id || add(fresh());
-      broadcast();
+      active = changeHistory(new Set([id]));
     } else if (action !== "freeze") throw Error();
     res.end(JSON.stringify({ id: active }));
   } catch (err) {
@@ -538,7 +781,6 @@ const handle: RequestListener = async (req, res) => {
       );
   }
 };
-const mobile = mobileGateway(handle);
 const server = createServer((req, res) => {
   if (
     req.headers.host !== host ||
@@ -547,6 +789,12 @@ const server = createServer((req, res) => {
     (req.url === "/events" &&
       req.headers["sec-fetch-site"] &&
       req.headers["sec-fetch-site"] !== "same-origin")
+  )
+    return res.writeHead(403).end();
+  if (
+    desktopKey &&
+    req.headers["x-agent-pub-window"] !== desktopKey &&
+    (req.method !== "GET" || !files.has(req.url || ""))
   )
     return res.writeHead(403).end();
   if (req.url === "/providers") return void manage(req, res);
@@ -563,15 +811,17 @@ let closing = false;
 function shutdown() {
   if (closing) return;
   closing = true;
+  closeImages();
   if (desktop) process.stdin.destroy();
   for (const t of rooms.values())
     if (t.r.work?.status === "running") jobs.get(t.r.id)!.pause();
+    else if (t.r.direct && t.r.phase !== "idle") t.end("服务已停止");
     else if (["busy", "wait"].includes(t.r.phase)) t.pause("服务停止，已暂停");
   for (const c of clients.keys()) c.end();
-  mobile?.close();
   server.close();
   // An EventSource reconnect can arrive as the last stream is ending.
   setTimeout(() => server.closeAllConnections(), 1000).unref();
   db.close();
+  if (process.connected) process.disconnect();
 }
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, shutdown);

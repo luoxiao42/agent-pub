@@ -42,7 +42,13 @@ test("saved credentials stay private, compatible request, token use, redacted er
       return res.writeHead(401).end("test-only");
     res.end(
       JSON.stringify({
-        choices: [{ message: { content: "OK" } }],
+        choices: [
+          {
+            message: { content: "OK" },
+            finish_reason:
+              messages[0].content === "partial" ? "length" : "stop",
+          },
+        ],
         usage: { total_tokens: 123 },
       }),
     );
@@ -77,4 +83,19 @@ test("saved credentials stay private, compatible request, token use, redacted er
       !e.message.includes(p.key),
   );
   await assert.rejects(run("cap"), /上限/);
+  reloaded.items.get("Kimi")!.daily = 4;
+  const partial = await run("partial");
+  assert.equal(partial.truncated, true);
+  assert.equal(partial.text, "OK");
+  await assert.rejects(
+    reloaded.run(
+      "Kimi",
+      "partial",
+      undefined,
+      new AbortController().signal,
+      2048,
+    ),
+    /截断/,
+  );
+  assert.equal(reloaded.publicInfo().Kimi.tokens, 369);
 });

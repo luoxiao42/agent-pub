@@ -195,3 +195,21 @@ test("free: three concurrent by default, @全体 expands, skip targets only one"
   t.end("结束");
   assert.ok(runs.every((s) => s.aborted));
 });
+
+test("invited host opens alone before the rest hear the question", async () => {
+  const { r, t, calls } = setup(["谁把冰箱搬走了？"]);
+  t.send(
+    "@Grok 你开个头",
+    "free",
+    undefined,
+    undefined,
+    false,
+    undefined,
+    true,
+  );
+  assert.deepEqual(r.active, ["Grok"]);
+  await tick();
+  assert.equal(r.posts[1].who, "Grok");
+  assert.deepEqual(new Set(calls.slice(1)), new Set(["Codex", "Gemini"]));
+  assert.equal(r.phase, "idle");
+});

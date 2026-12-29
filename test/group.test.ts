@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
 import { Table, createRoom, promptFor, mentions, agents } from "../src/room.ts";
-import { validateProfiles } from "../src/profiles.ts";
+import { validateProfiles, voices } from "../src/profiles.ts";
 import { Limits } from "../src/limits.ts";
 test("multi-mention, alias, reply and member-directed turns", async () => {
   const r = createRoom("demo", [...agents]);
@@ -136,8 +136,6 @@ test("group mode gives everyone exactly one turn, even if AI mentions another pe
   );
   t.send("聊聊", "group");
   await tick();
-  await t.start();
-  await t.start();
   assert.deepEqual(
     r.posts.slice(1).map((p) => p.who),
     ["Codex", "Grok", "Gemini"],
@@ -184,4 +182,115 @@ test("conversational defaults, distinct turn boundaries and quoted replies", () 
   r.profiles.Codex.style = "偏爱方言";
   assert.match(promptFor(r, "Codex"), /建议 220 字内/);
   assert.match(promptFor(r, "Codex"), /偏爱方言/);
+});
+
+test("one round starts all participants together and publishes in completion order", async () => {
+  const r = createRoom("parallel", [...agents]);
+  const calls: string[] = [];
+  const wait = new Map(
+    agents.map((who) => [who, Promise.withResolvers<string>()]),
+  );
+  const t = new Table(
+    r,
+    async (who) => {
+      calls.push(who);
+      return { id: who, text: await wait.get(who)!.promise };
+    },
+    () => {},
+  );
+  t.send("聊聊", "group");
+  await tick();
+  assert.deepEqual(calls, agents);
+  assert.deepEqual(r.active, agents);
+  wait.get("Gemini")!.resolve("@Grok 先说|||再补一句");
+  await tick();
+  assert.equal(r.posts.at(-1)?.text, "@Grok 先说\n再补一句");
+  assert.deepEqual(r.active, ["Codex", "Grok"]);
+  t.pause();
+  wait.get("Grok")!.resolve("第二");
+  await tick();
+  wait.get("Codex")!.resolve("第三");
+  await tick();
+  assert.equal(r.posts.length, 2);
+  await t.start();
+  assert.deepEqual(
+    r.posts.map((p) => p.who),
+    ["你", "Gemini", "Grok", "Codex"],
+  );
+  assert.deepEqual(calls, agents);
+  assert.equal(r.phase, "idle");
+  assert.equal(r.left, 0);
+  assert.match(promptFor(r, "Codex"), /第二/);
+});
+
+test("one round deduplicates mentions, tolerates a failure and cancels stale replies", async () => {
+  const r = createRoom("mentions", [...agents]);
+  const pending = Promise.withResolvers<string>();
+  const calls: string[] = [];
+  const t = new Table(
+    r,
+    async (who) => {
+      calls.push(who);
+      if (who === "Grok") throw Error("timeout");
+      return {
+        id: who,
+        text: who === "Codex" ? await pending.promise : "新回复",
+      };
+    },
+    () => {},
+  );
+  t.send("@Codex @Grok @Codex", "group");
+  await tick();
+  assert.deepEqual(r.active, ["Codex"]);
+  t.send("@Gemini @Grok", "group");
+  await tick();
+  pending.resolve("过期回复");
+  await tick();
+  assert.deepEqual(calls, ["Codex", "Grok", "Gemini", "Grok"]);
+  assert.deepEqual(
+    r.posts.map((p) => p.who),
+    ["你", "你", "Gemini"],
+  );
+  assert.equal(r.phase, "idle");
+  assert.match(r.note, /timeout/);
+  assert.equal(r.sessions.Codex, undefined);
+});
+
+test("chat voice samples follow the selected role and stay out of history", () => {
+  const r = createRoom("voice");
+  const roles = Object.keys(voices) as (keyof typeof voices)[];
+  for (const role of roles) {
+    r.profiles.Codex.role = role;
+    r.profiles.Codex.style = "偏爱方言";
+    assert.equal(voices[role].length, role === "普通" ? 0 : 3);
+    for (const free of [false, true]) {
+      r.free = free;
+      const prompt = promptFor(r, "Codex");
+      assert.match(prompt, /偏爱方言/);
+      for (const other of roles)
+        for (const [, reply] of voices[other])
+          assert.equal(prompt.includes(reply), other === role);
+    }
+  }
+  assert.equal(r.posts.length, 0);
+});
+
+test("chat leaves room for longer replies and tones down repeated emoji", () => {
+  for (const mode of ["free", "group", "relay"]) {
+    const r = createRoom("chat");
+    r.free = mode === "free";
+    r.group = mode === "group";
+    const prompt = () => promptFor(r, "Grok");
+    assert.match(prompt(), /多说几句/);
+    assert.match(prompt(), /偶尔特别想笑/);
+    r.posts.push({ who: "Codex", text: "哈哈😂", time: 0 });
+    assert.match(prompt(), /这条用文字聊/);
+    r.since = 1;
+    assert.match(prompt(), /偶尔特别想笑/);
+    r.profiles.Grok.style = "别用表情";
+    r.profiles.Grok.limit = 40;
+    assert.match(prompt(), /别用表情/);
+    assert.doesNotMatch(prompt(), /偶尔特别想笑/);
+    assert.equal(prompt().match(/建议 40 字内/g)?.length, 1);
+  }
 });

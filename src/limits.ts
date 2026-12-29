@@ -14,7 +14,7 @@ export class Limits {
     return calls.length >= 8 ? 60050 - (now - calls[0]) : 0;
   }
   wrap(run: Runner): Runner {
-    return async (who, prompt, id, signal, maxTokens, web) => {
+    return async (who, prompt, id, signal, maxTokens, web, image, progress) => {
       const previous = this.active.get(who);
       if (previous?.signal.aborted) await previous.closed;
       signal.throwIfAborted();
@@ -35,7 +35,16 @@ export class Limits {
       this.active.set(who, { signal, closed: done.promise });
       this.calls.push(now);
       try {
-        return await run(who, prompt, id, signal, maxTokens, web);
+        return await run(
+          who,
+          prompt,
+          id,
+          signal,
+          maxTokens,
+          web,
+          image,
+          progress,
+        );
       } catch (error) {
         if (error instanceof Error && error.message.includes("用量受限"))
           this.blocked.set(who, this.clock() + 15 * 60000);
