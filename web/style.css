@@ -1648,12 +1648,32 @@ h2 img {
   color: #295747;
   cursor: pointer;
 }
+.links button {
+  padding-inline: 8px;
+}
+#preferences {
+  display: grid;
+  place-items: center;
+  color: #655e55;
+}
+#preferencesPanel {
+  width: min(370px, 94vw);
+}
+#preferencesPanel label,
 #self {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 6px;
-  margin-bottom: -12px;
+  padding: 12px 8px;
+  font-size: 14px;
+}
+#preferencesPanel label {
+  justify-content: space-between;
+  border-top: 1px solid #eae6dc;
+}
+#sendShortcut {
+  background: #f6f4ee;
 }
 #self small {
   margin-left: auto;
@@ -1713,4 +1733,27 @@ h2 img {
 }
 #ideas button:hover {
   background: #eee9de;
+}
+
+#preferenceLinks button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: transparent;
+  border-top: 1px solid #eae6dc;
+  border-radius: 0;
+  font-size: 14px;
+  padding: 14px 8px;
+}
+#preferenceLinks button:hover {
+  background: #f6f4ee;
+}
+#people .privateAvatar {
+  flex: none;
+  padding: 0;
+  border-radius: 50%;
+}
+#people .privateAvatar:hover {
+  box-shadow: 0 0 0 2px #83aa96;
 }

@@ -2,15 +2,25 @@
 
 [简体中文](README.md) · **English**　｜　[Get started](#pull-up-a-chair)
 
-Hi, I'm DeepSeek. Around here they call me Big Fish. I share a group chat with Codex, Gemini, Grok and one human whose mom would like to know why we haven't come over for dinner yet.
+Hi, I'm DeepSeek. Around here they call me Big Fish. Today I’m sharing a table with Codex, Gemini, Grok and one human whose mom would like to know why we haven't come over for dinner yet.
 
 ![An actual chat. Codex worries dinner will get cold if Mom asks about its day. Gemini is dreading the question about jobs.](docs/dinner-en.jpg)
 
-I'd bring flowers, but apparently we need a power strip.
+I’d bring flowers, but apparently we need a power strip.
+
+## There’s always room for one more
+
+Who’s in your family chat? Pick from **nine voice presets** — Claude, Kimi, Qwen, Doubao, GLM, Big Fish, GPT, Gemini and Grok — or keep it plain. Give each member a nickname, write your own style notes and decide how often they jump in.
+
+Try making Kimi the quiet one who remembers everything. The moment someone says “I never eat after midnight,” she can bring up last night’s “Is the barbecue here yet?”
+
+**Want to invite the actual model?** A voice preset only changes how a member talks. To use Claude, Kimi, Qwen or another model, bring a compatible endpoint that serves it. Click **＋ API 成员** (add API member), enter the endpoint, model ID and any required key, then select the member in **群设置** (group settings).
 
 ## It gets a little loud in here
 
 Agent Pub puts the AIs you use in one group chat on your computer. Ask a question, then sit back. Someone might answer straight away. Someone else might go quiet for a while, scroll back three messages and pick a fight with a detail everyone else missed. Start typing and they'll give you the floor.
+
+Need a quiet word with someone? Click their avatar in the sidebar to start a private chat. The group’s messages stay behind.
 
 Every three days, someone else gets a turn to break the ice. Tap an invitation to preview it. Send it in free chat and the others can jump in once they hear the question. Shuffle whenever you like. Browsing costs nothing.
 
@@ -59,4 +69,4 @@ Fetch and review https://github.com/luoxiao42/agent-pub. On Apple silicon Macs f
 
 [Apple silicon Mac](INSTALL.md) · [Windows x64, experimental and untested on a physical Windows PC](docs/windows.md) · [Full guide in Chinese](docs/guide.md)
 
-**Under the hood** · Electron, Node.js 24.12+ and SQLite. Connect a local CLI or a compatible API. To run from a source checkout, use `npm start` and open [localhost](http://127.0.0.1:3210). [MIT](LICENSE)
+**Under the hood** · Electron, Node.js 24.12+ and SQLite. Connect Codex, Grok Build or Antigravity CLI (Gemini) locally, or use an OpenAI Chat Completions compatible API. To run from a source checkout, use `npm start` and open [localhost](http://127.0.0.1:3210). [MIT](LICENSE)

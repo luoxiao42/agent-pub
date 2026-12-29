@@ -65,14 +65,31 @@ function members(r) {
   seenKey = key;
   const people = $("#people"),
     mentions = $("#mentions");
-  people.replaceChildren(el("small", "本机成员 · 点击设定人设"));
+  people.replaceChildren(
+    el(
+      "small",
+      r.direct ? "私聊成员 · 点击设定人设" : "点头像私聊 · 点名字设人设",
+    ),
+  );
   mentions.replaceChildren();
   for (const [a, v] of Object.entries(snapshot.versions)) {
     if (r.direct && a !== r.direct) continue;
     const p = r.profiles[a],
       row = el("div", "");
+    const icon = portrait(a, p.role);
+    let avatar = icon;
+    if (v && !r.direct) {
+      avatar = btn("", (e) => {
+        e.stopPropagation();
+        return startDirect(a, avatar);
+      });
+      avatar.title = "和 " + p.alias + " 新建私聊";
+      avatar.setAttribute("aria-label", avatar.title);
+      avatar.className = "privateAvatar";
+      avatar.append(icon);
+    }
     row.append(
-      portrait(a, p.role),
+      avatar,
       el("b", p.alias),
       el(
         "span",
@@ -655,12 +672,33 @@ const shortcut = $("#shortcut");
 function showShortcut() {
   shortcut.textContent = strict ? "⌘ / Ctrl + 回车发送" : "回车发送";
   shortcut.title = "点击切换发送方式";
+  $("#sendShortcut").value = strict ? "modifier" : "enter";
 }
 showShortcut();
-shortcut.onclick = () => {
-  strict = !strict;
+const preferences = $("#preferencesPanel");
+$("#preferences").onclick = () => {
+  if (!current()) return;
+  preferences.showModal();
+  renderRights(current());
+};
+for (const link of preferences.querySelectorAll("[data-open]"))
+  link.onclick = () => {
+    preferences.close();
+    $("#" + link.dataset.open).click();
+  };
+$("#privateTools").onclick = () => {
+  preferences.close();
+  if (current().direct) $("#rights").click();
+  else pickDirect(true);
+};
+function setShortcut(modifier) {
+  strict = modifier;
   localStorage.setItem("pub.shortcut", strict ? "modifier" : "enter");
   showShortcut();
+}
+$("#sendShortcut").onchange = (e) => setShortcut(e.target.value === "modifier");
+shortcut.onclick = () => {
+  setShortcut(!strict);
   input.focus();
 };
 input.oninput = () => {
@@ -785,6 +823,7 @@ const policyLabels = {
   mcp: "本机 MCP · stdio",
 };
 let chooseFolder = false;
+let requestedPolicy;
 function renderRights(r) {
   const policy = r.permissions,
     pending = policy?.pending;
@@ -801,6 +840,25 @@ function renderRights(r) {
     (policy && Object.keys(policy.rules).length
       ? " · " + Object.keys(policy.rules).length
       : "");
+  if (preferences.open) {
+    const tools = $("#privateTools");
+    const disabled =
+      !snapshot.local || (r.direct && (!policy || r.phase !== "idle"));
+    tools.disabled = !!disabled;
+    tools.querySelector("small").textContent = !snapshot.local
+      ? "仅 Mac 安装版"
+      : !r.direct
+        ? "新建私聊后设置 ›"
+        : !policy
+          ? "不可用"
+          : disabled
+            ? "本轮结束后设置"
+            : "本次私聊 ›";
+  }
+  if (requestedPolicy === r.id) {
+    requestedPolicy = undefined;
+    if (policy && r.phase === "idle") $("#rights").click();
+  }
   $("#approval").hidden = !pending;
   $("#approval b").textContent = pending
     ? r.direct + " 请求" + pending.label
@@ -910,20 +968,27 @@ for (const [selector, yes] of [
     $("#request").close();
     await act("approve", { key, yes });
   };
-$("#direct").onclick = () => {
+async function startDirect(who, button, tools = false) {
+  button.disabled = true;
+  try {
+    const room = await act("direct", { text: who });
+    requestedPolicy = tools ? room : undefined;
+    select(room);
+    if (!tools) input.focus();
+  } finally {
+    button.disabled = false;
+  }
+}
+$("#direct").onclick = () => pickDirect();
+function pickDirect(tools = false) {
+  $("#directPicker h3").textContent = tools
+    ? "选一位成员，新建私聊并设置权限"
+    : "新建私聊";
   const list = $("#directList");
   list.replaceChildren();
   for (const [who, version] of Object.entries(snapshot.versions)) {
     const p = current().profiles[who];
-    const b = btn("", async () => {
-      b.disabled = true;
-      try {
-        select(await act("direct", { text: who }));
-        input.focus();
-      } finally {
-        b.disabled = false;
-      }
-    });
+    const b = btn("", () => startDirect(who, b, tools));
     b.dataset.who = who;
     b.disabled = !version;
     b.append(
@@ -945,7 +1010,7 @@ $("#direct").onclick = () => {
     list.append(b);
   }
   $("#directPicker").showModal();
-};
+}
 $("#new").onclick = async () => select(await act("new"));
 $("#menu").onclick = () => document.body.classList.toggle("open");
 const manager = $("#historyManager"),
@@ -1949,7 +2014,10 @@ function openAvatar() {
   $("#saveAvatar").disabled = false;
   editor.showModal();
 }
-$("#self").onclick = openAvatar;
+$("#self").onclick = () => {
+  $("#preferencesPanel").close();
+  openAvatar();
+};
 function releaseAvatar() {
   avatarRevision++;
   avatarBitmap?.close();

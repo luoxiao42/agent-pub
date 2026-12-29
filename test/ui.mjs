@@ -739,7 +739,13 @@ test(
     page.on("request", (r) => {
       if (r.method() === "POST") requests.push(r.url());
     });
+    assert.equal(await page.locator("aside #self").count(), 0);
+    await page.click("#preferences");
+    await page.selectOption("#sendShortcut", "modifier");
+    assert.match(await page.innerText("#shortcut"), /Ctrl/);
+    await page.selectOption("#sendShortcut", "enter");
     await page.click("#self");
+    assert.ok(await page.isHidden("#preferencesPanel"));
     await page.evaluate(async () => {
       const c = document.createElement("canvas");
       c.width = 400;
@@ -836,4 +842,51 @@ test("three-day starters rotate without making requests or overwriting drafts", 
   );
   await page.click("#send");
   assert.equal((await request).postDataJSON().opening, true);
+});
+
+test("settings exposes member management, role presets and per-chat tools", async (t) => {
+  const { url } = await mockChatServer(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  await page.waitForSelector("#ideas");
+  await page.click("#preferences");
+  assert.ok(await page.isDisabled("#privateTools"));
+  await page.click('[data-open="api"]');
+  const roles = await page
+    .locator("#apiForm [name=role] option")
+    .allTextContents();
+  for (const name of ["Claude", "Kimi", "Qwen", "GLM", "豆姐"])
+    assert.ok(roles.includes(name));
+  await page.click("#providers .close");
+  await page.click('#people [aria-label="和 Grok 新建私聊"]');
+  await page.waitForFunction(() => current()?.direct === "Grok");
+  assert.equal(await page.locator("#panel:visible").count(), 0);
+  await page.click("#new");
+  await page.waitForSelector("#budget");
+  // Exercise the desktop-only paths with a simulated capability snapshot, no real grants.
+  await page.evaluate(() => {
+    const update = events.onmessage;
+    events.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      data.local = true;
+      for (const r of data.rooms)
+        if (r.direct) r.permissions = { rules: {}, mcp: [] };
+      update({ data: JSON.stringify(data) });
+    };
+    snapshot.local = true;
+  });
+  await page.click("#preferences");
+  await page.click("#privateTools");
+  await page.click('#directList [data-who="Codex"]');
+  await page.waitForSelector("#permissions");
+  assert.match(await page.innerText("#policyInfo"), /Codex/);
+  assert.equal(await page.locator("#ruleList select").count(), 6);
+  await page.click("#permissions .close");
+  await page.click("#preferences");
+  await page.click("#privateTools");
+  await page.waitForSelector("#permissions");
+  assert.equal(await page.evaluate(() => current().posts.length), 0);
 });
