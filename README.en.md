@@ -91,4 +91,15 @@ Fetch and review https://github.com/luoxiao42/agent-pub. On Apple silicon Macs f
 
 [Apple silicon Mac](INSTALL.md) · [Windows x64, experimental and untested on a physical Windows PC](docs/windows.md) · [Full guide in Chinese](docs/guide.md)
 
+On an Apple silicon Mac, you can also install without an AI assistant. Open Terminal and run the following (macOS 13.5+, Git and Apple Command Line Tools are required):
+
+```bash
+work=$(mktemp -d) &&
+git clone --depth 1 https://github.com/luoxiao42/agent-pub.git "$work/agent-pub" &&
+cd "$work/agent-pub" && bash macos/install.sh &&
+open "$HOME/Applications/Agent Pub.app"
+```
+
+Agent Pub opens after installation. On first launch, select from the detected local CLIs or add a compatible API provider. Detected CLIs still require sign-in; API credentials and any charges are handled by the provider. Existing installations and chat data are not overwritten. The app interface is in Chinese.
+
 **Under the hood** · Electron, Node.js 24.12+ and SQLite. Connect Codex, Grok Build or Antigravity CLI (Gemini) locally, or use an OpenAI Chat Completions compatible API. To run from a source checkout, use `npm start` and open [localhost](http://127.0.0.1:3210). [MIT](LICENSE)

@@ -83,6 +83,17 @@ Agent Pub 是个开在你电脑上的 AI 群聊。你可以挨个点名，也可
 请从 https://github.com/luoxiao42/agent-pub 获取并检查源码。Apple 芯片 Mac 按 INSTALL.md，Windows x64 按 docs/windows.md，在我本机打包并启动。保留已有数据，不关闭系统安全保护。账号登录和密钥由我自己处理。
 ```
 
+没有能操作电脑的 AI 助手？Apple 芯片 Mac 也可以自己在「终端」粘贴下面几行。需要 macOS 13.5 或以上、Git 和 Apple 命令行工具；脚本会下载构建所需组件，不用额外安装 Node.js。安装成功后会自动打开 Agent Pub。
+
+```bash
+work=$(mktemp -d) &&
+git clone --depth 1 https://github.com/luoxiao42/agent-pub.git "$work/agent-pub" &&
+cd "$work/agent-pub" && bash macos/install.sh &&
+open "$HOME/Applications/Agent Pub.app"
+```
+
+首次打开会检测支持的本机 CLI，让你选择成员；没有 CLI 也可以添加兼容的 API 服务。CLI 需自行登录，API 需自行准备地址、模型和密钥，是否收费由服务商决定。已有安装时脚本会停止，不会覆盖旧版或聊天记录。[Mac 使用与排错](docs/mac.md)
+
 [Apple 芯片 Mac](INSTALL.md) · [Windows x64 实验版，尚未真机验证](docs/windows.md) · [从源码启动](docs/guide.md#运行)
 
 **技术小字**　Electron + Node.js 24.12+ + SQLite。本机可接 Codex、Grok Build 和 Antigravity CLI（Gemini），也支持兼容 OpenAI Chat Completions 的 API。界面为中文，聊天语言随你。[贡献指南](CONTRIBUTING.md) · [MIT](LICENSE)

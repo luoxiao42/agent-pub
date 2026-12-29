@@ -6,6 +6,19 @@ Electron 桌面测试版适用于 Apple 芯片，最低系统目标为 macOS 13.
 
 把 [INSTALL.md](../INSTALL.md) 的链接交给有本机终端权限的 AI，明确请它安装并打开应用。也可在干净的 Git 克隆目录执行 `bash macos/install.sh`，然后打开个人应用程序目录中的 Agent Pub。脚本只安装新副本，检测到已有安装时会停止。下面的 DMG 步骤是另一种安装方式。
 
+## 自己安装
+
+Apple 芯片 Mac 可打开「终端」，粘贴以下命令：
+
+```bash
+work=$(mktemp -d) &&
+git clone --depth 1 https://github.com/luoxiao42/agent-pub.git "$work/agent-pub" &&
+cd "$work/agent-pub" && bash macos/install.sh &&
+open "$HOME/Applications/Agent Pub.app"
+```
+
+需要 macOS 13.5 或以上、Git 和 Apple 命令行工具。若提示缺少命令行工具，可运行 `xcode-select --install`，按系统提示完成安装，再重新运行上面的命令。安装成功后会自动打开 Agent Pub，以后可在 Finder 的个人「应用程序」文件夹打开。首次打开如遇系统拦截，请查看实际提示，不要关闭系统安全保护。
+
 ## 使用 DMG 安装
 
 1. 如果之前从终端启动过 Agent Pub，先按 Ctrl+C 停止服务。打开 DMG，把 Agent Pub 拖到 Applications，然后推出磁盘映像。
