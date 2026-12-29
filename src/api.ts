@@ -170,6 +170,7 @@ export class Providers {
     web,
     image,
     progress,
+    frame,
   ) => {
     const p = this.items.get(who);
     if (!p) throw Error("API 成员未配置");
@@ -201,6 +202,9 @@ export class Providers {
         body: JSON.stringify({
           model: p.model,
           messages: [
+            ...(frame?.system
+              ? [{ role: "system", content: frame.system }]
+              : []),
             {
               role: "user",
               content: image

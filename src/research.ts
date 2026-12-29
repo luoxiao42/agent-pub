@@ -85,7 +85,7 @@ export function evidence(
   }
   return { tool, used, sources, completed, failed };
 }
-export function cite(info?: Evidence) {
+export function cite(info?: Evidence, text = "") {
   if (!info) return "";
   if (!info.used) return "\n（未观察到搜索调用）";
   return [
@@ -93,7 +93,50 @@ export function cite(info?: Evidence) {
     "检索 · " + info.tool,
     ...info.sources.map(
       (s) =>
-        (s.fromTool ? "工具返回" : "答复链接") + " " + s.title + " " + s.url,
+        (s.fromTool ? "工具返回" : "答复链接") +
+        " " +
+        s.title +
+        " " +
+        (info.sources.length === 1 &&
+        text.includes(s.url) &&
+        text.match(/https?:\/\//g)?.length === 1
+          ? "（见正文唯一链接）"
+          : s.url),
     ),
   ].join("\n");
+}
+
+// Only the user's latest message can open a lookup. Never route on instructions
+// inside a retrieved page, an old quote or another participant's output.
+export function lookupIntent(text: string) {
+  if (
+    /(?:别|不用|不要|无需|不必|禁止|不准|不想)(?:去|再|帮我|你)?(?:联网|上网|搜|查|检索)|离线回答|仅根据材料|(?:do not|don't|no) (?:search|brows|web)/i.test(
+      text,
+    )
+  )
+    return "off";
+  if (
+    /https?:\/\/|联网|上网|查一?查|查一?下|帮.{0,3}[查搜找]|找一?下|搜一?搜|搜一?下|检索|搜索|核实|查证|求证|帮忙找|网上找|查资料|查个|搜个|搜一|出处|原帖|最新|现价|天气|今天.{0,10}(新闻|发布|价格)|\b(search|lookup|look up|latest|news|weather|verify)\b/i.test(
+      text,
+    )
+  )
+    return "lookup";
+  return "auto";
+}
+export function preferredResearcher(
+  text: string,
+  candidates: string[],
+  channel: (a: string) => Channel | undefined,
+) {
+  const best: Channel = /\bx\b|推特|推文|原帖|twitter/i.test(text)
+    ? "Grok"
+    : /国内|中国|中文|微博|知乎|小红书|大陆/.test(text)
+      ? "DeepSeek"
+      : /文档|版本|API|SDK/i.test(text)
+        ? "Codex"
+        : "Gemini";
+  return (
+    candidates.find((a) => channel(a) === best) ??
+    candidates.find((a) => channel(a))
+  );
 }

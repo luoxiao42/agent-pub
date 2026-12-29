@@ -1094,7 +1094,7 @@ function renderRights(r) {
     : "群聊按需联网";
   $("#chatLookup").title = r.direct
     ? "只影响这次私聊。按需搜索公开网页，可能额外计费。"
-    : "成员自行判断是否搜索公开网页，所有群聊共用，可能额外计费。";
+    : "自由群聊每轮最多请一位成员查资料。所有群聊共用此开关，搜索可能额外计费。";
   if (preferences.open) {
     const tools = $("#privateTools");
     const disabled =
@@ -2965,7 +2965,9 @@ async function refreshUsage() {
   try {
     const res = await fetch("/usage?room=" + encodeURIComponent(id));
     if (!res.ok) throw Error();
-    const rows = (await res.json())[usageRange];
+    const data = await res.json();
+    const rows = data[usageRange];
+    const incomplete = data.incomplete?.[usageRange];
     if (request !== usageRequest || !usagePanel.open) return;
     const sum = (key) => rows.reduce((s, r) => s + r[key], 0);
     const fmt = (n) => (n == null ? "—" : n.toLocaleString("zh-CN"));
@@ -2980,6 +2982,15 @@ async function refreshUsage() {
       el("small", known + " / " + count + " 次有用量"),
     );
     body.replaceChildren(summary);
+    if (incomplete?.cancelled || incomplete?.failed) {
+      body.append(
+        el(
+          "p",
+          `另有 ${incomplete.cancelled} 次取消、${incomplete.failed} 次失败。含本机拦截，未计入总量，已发给服务商的请求可能计费。`,
+        ),
+      );
+      if (!count) return;
+    }
     if (!count) {
       body.append(el("p", "这个范围暂时没有记录。聊几句再来看吧。"));
       return;
@@ -3016,6 +3027,22 @@ async function refreshUsage() {
             ),
           );
       }
+      if (
+        r.cacheCalls &&
+        r.cacheCalls === r.reported &&
+        r.input > 0 &&
+        r.cached <= r.input
+      )
+        name.append(
+          el(
+            "small",
+            "未缓存输入 " +
+              fmt(r.input - r.cached) +
+              " · 命中 " +
+              ((100 * r.cached) / r.input).toFixed(1) +
+              "%",
+          ),
+        );
       const values = [
         r.calls,
         r.reported ? r.input : null,

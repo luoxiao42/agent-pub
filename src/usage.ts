@@ -53,12 +53,14 @@ export function tokens(raw: unknown): TokenUsage | undefined {
       details(u.prompt_tokens_details).cached_tokens ??
       details(u.input_tokens_details).cached_tokens ??
       u.cachedReadTokens ??
+      u.cache_read_tokens ??
       u.cachedContentTokenCount ??
       u.cached_content_token_count,
   );
   const reasoning = count(
     u.reasoning_output_tokens ??
       u.reasoningTokens ??
+      u.thinking_tokens ??
       details(u.completion_tokens_details).reasoning_tokens ??
       details(u.output_tokens_details).reasoning_tokens ??
       u.thoughtsTokenCount ??
@@ -69,6 +71,25 @@ export function tokens(raw: unknown): TokenUsage | undefined {
   // Gemini may include thinking in total but not in candidate output.
   if (reasoning !== undefined && reasoning <= total - (input ?? 0))
     result.reasoning = reasoning;
+  return result;
+}
+
+// Codex exec resume reports cumulative thread usage on turn.completed.
+// A missing baseline (e.g. an older saved room) must not bill the thread twice.
+export function turnUsage(
+  now: TokenUsage | undefined,
+  before?: TokenUsage,
+): TokenUsage | undefined {
+  if (!now || !before || now.total <= before.total) return;
+  const result: TokenUsage = { total: now.total - before.total };
+  for (const key of ["input", "output", "cached", "reasoning"] as const) {
+    const a = now[key],
+      b = before[key];
+    if (a !== undefined && b !== undefined && a >= b) result[key] = a - b;
+  }
+  if ((result.input ?? 0) + (result.output ?? 0) > result.total) return;
+  if ((result.cached ?? 0) > (result.input ?? 0)) delete result.cached;
+  if ((result.reasoning ?? 0) > (result.output ?? 0)) delete result.reasoning;
   return result;
 }
 
@@ -88,13 +109,44 @@ export class Usage {
     db.exec(`CREATE TABLE IF NOT EXISTS token_details(
       room TEXT, day TEXT, member TEXT, model TEXT, cached INTEGER, cache_calls INTEGER,
       reasoning INTEGER, reasoning_calls INTEGER, PRIMARY KEY(room,day,member,model))`);
+    db.exec(`CREATE TABLE IF NOT EXISTS token_incomplete(
+      room TEXT, day TEXT, cancelled INTEGER, failed INTEGER, PRIMARY KEY(room,day))`);
+  }
+  // No estimate for an interrupted attempt. Some never reach the provider.
+  incomplete(room: string, cancelled: boolean) {
+    if (!this.db.isOpen) return;
+    if (
+      this.db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'",
+        )
+        .get() &&
+      !this.db.prepare("SELECT 1 FROM rooms WHERE id=?").get(room)
+    )
+      return;
+    this.db
+      .prepare(
+        `INSERT INTO token_incomplete VALUES(?,date('now','localtime'),?,?)
+      ON CONFLICT(room,day) DO UPDATE SET cancelled=cancelled+excluded.cancelled, failed=failed+excluded.failed`,
+      )
+      .run(room, Number(cancelled), Number(!cancelled));
+    this.onUpdate();
   }
   onUpdate = () => {};
   track(room: string, run: Runner): Runner {
     return async (who, prompt, id, signal, ...args) => {
       const began = Date.now();
-      const reply = await run(who, prompt, id, signal, ...args);
-      if (signal.aborted) return reply;
+      let reply: Awaited<ReturnType<Runner>>;
+      try {
+        reply = await run(who, prompt, id, signal, ...args);
+      } catch (error) {
+        this.incomplete(room, signal.aborted);
+        throw error;
+      }
+      if (signal.aborted) {
+        this.incomplete(room, true);
+        return reply;
+      }
       if (reply.evidence) reply.evidence.elapsed = Date.now() - began;
       const day = String(
         this.db.prepare("SELECT date('now','localtime') AS d").get()!.d,
@@ -167,7 +219,16 @@ export class Usage {
    LEFT JOIN token_details USING(room,day,member,model) `;
     const group =
       " GROUP BY member,model ORDER BY total DESC,estimated DESC,member";
+    const attempts =
+      "SELECT coalesce(sum(cancelled),0) cancelled, coalesce(sum(failed),0) failed FROM token_incomplete ";
     return {
+      incomplete: {
+        room: this.db.prepare(attempts + "WHERE room=?").get(room),
+        today: this.db
+          .prepare(attempts + "WHERE day=date('now','localtime')")
+          .get(),
+        all: this.db.prepare(attempts).get(),
+      },
       room: this.db.prepare(sql + "WHERE room=?" + group).all(room),
       today: this.db
         .prepare(sql + "WHERE day=date('now','localtime')" + group)
@@ -176,6 +237,7 @@ export class Usage {
     };
   }
   remove(room: string) {
+    this.db.prepare("DELETE FROM token_incomplete WHERE room=?").run(room);
     this.db.prepare("DELETE FROM token_details WHERE room=?").run(room);
     this.db.prepare("DELETE FROM token_usage WHERE room=?").run(room);
   }

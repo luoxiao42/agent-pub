@@ -8,7 +8,17 @@ export class Limits {
     this.clock = now;
   }
   wrap(run: Runner): Runner {
-    return async (who, prompt, id, signal, maxTokens, web, image, progress) => {
+    return async (
+      who,
+      prompt,
+      id,
+      signal,
+      maxTokens,
+      web,
+      image,
+      progress,
+      frame,
+    ) => {
       const previous = this.active.get(who);
       if (previous?.signal.aborted) await previous.closed;
       signal.throwIfAborted();
@@ -29,6 +39,7 @@ export class Limits {
           web,
           image,
           progress,
+          frame,
         );
       } catch (error) {
         if (error instanceof Error && error.message.includes("用量受限"))

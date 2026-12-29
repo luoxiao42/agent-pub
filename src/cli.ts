@@ -1,5 +1,5 @@
 import { readImage, warmImage } from "./acp.ts";
-import { tokens, type TokenUsage } from "./usage.ts";
+import { tokens, turnUsage, type TokenUsage } from "./usage.ts";
 import { evidence } from "./research.ts";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -122,6 +122,36 @@ function grokInput(cwd: string, prompt: string) {
     closeSync(fd);
     throw err;
   }
+}
+// Probe each binary once, without sending prompts. Older CLIs can use the
+// existing flags without replaying a failed, potentially billable turn.
+const supported = new Map<string, Promise<string[]>>();
+export function leanFlags(who: string, help: string) {
+  const flags =
+    who === "Codex"
+      ? ["--no-subagents", "--no-read-memories"]
+      : who === "Grok"
+        ? ["--no-memory"]
+        : [];
+  return flags.filter((flag) => help.split(/\s+/).includes(flag));
+}
+function discover(who: string) {
+  if (who !== "Codex" && who !== "Grok") return Promise.resolve([]);
+  let pending = supported.get(who);
+  if (!pending) {
+    pending = new Promise<string[]>((resolve) => {
+      const args = who === "Codex" ? ["exec", "--help"] : ["--help"];
+      execFile(
+        bins[who],
+        args,
+        { env: cliEnv(who), timeout: 3000, windowsHide: true, cwd: homedir() },
+        (err, out, diagnostics) =>
+          resolve(err ? [] : leanFlags(who, out + "\n" + diagnostics)),
+      ).stdin?.end();
+    });
+    supported.set(who, pending);
+  }
+  return pending;
 }
 export function version(a: Agent) {
   const proc = spawnSync(bins[a], ["--version"], {
@@ -309,7 +339,7 @@ export function warmPicture(who: string) {
   if (who === "Gemini" || who === "Grok")
     warmImage({ bin: bins[who], env: cliEnv(who), gemini: who === "Gemini" });
 }
-export const run: Runner = (
+export const run: Runner = async (
   who,
   prompt,
   session,
@@ -318,8 +348,14 @@ export const run: Runner = (
   web = false,
   image,
   progress,
-) =>
-  new Promise((resolve, reject) => {
+  frame,
+) => {
+  const extra =
+    !image && workTokens === undefined && (who !== "Codex" || !session)
+      ? await discover(who)
+      : [];
+  signal.throwIfAborted();
+  return new Promise<Awaited<ReturnType<Runner>>>((resolve, reject) => {
     const codex = who === "Codex",
       id = session || randomUUID();
     const gemini = who === "Gemini";
@@ -369,6 +405,7 @@ export const run: Runner = (
         ? [
             "exec",
             "--ignore-user-config",
+            ...extra,
             ...chatEffort,
             "-s",
             "read-only",
@@ -392,6 +429,7 @@ export const run: Runner = (
             "--tools",
             web ? "web_search" : "",
             "--no-subagents",
+            ...extra,
             ...(web
               ? ["--disallowed-tools", "search_tool,use_tool"]
               : ["--disable-web-search"]),
@@ -560,7 +598,16 @@ export const run: Runner = (
       if (failure) return reject(Error(who + " · " + failure));
       try {
         if (gemini) return resolve(decodeGemini(out, web));
-        if (codex) return resolve(decodeCodex(out, web));
+        if (codex) {
+          const reply = decodeCodex(out, web);
+          const counter = reply.usage;
+          if (session)
+            reply.usage =
+              reply.id === session
+                ? turnUsage(counter, frame?.counter)
+                : undefined;
+          return resolve({ ...reply, counter });
+        }
         const reply = web
           ? decodeGrok(out, id)
           : { text: out.trim(), id, usage: undefined, model: undefined };
@@ -570,3 +617,4 @@ export const run: Runner = (
       }
     });
   });
+};

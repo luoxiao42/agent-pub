@@ -18,12 +18,29 @@ export function groupHistory(
   start: number,
   latest: number,
   cap: number,
+  blocks = false,
 ) {
   const { posts, since } = r;
   const rows = new Map<number, string>();
-  const floor = Math.max(start, posts.length - (r.free ? 12 : 8));
+  const window = r.free ? 12 : 8;
+  let floor = Math.max(start, posts.length - window);
   const photo = latest >= start && posts[latest]?.photo;
   let remaining = photo ? cap : Math.min(cap, r.free ? 6000 : 4000);
+  // APIs receive a fresh prompt every time. Evict a block at a time so
+  // adjacent requests share a byte-identical prefix until the next boundary.
+  if (blocks && !photo) {
+    const block = (window / 3) | 0;
+    const align = (i: number) => start + Math.ceil((i - start) / block) * block;
+    floor = align(floor);
+    let used = 0;
+    for (let i = posts.length - 1; i >= floor; i--) {
+      used += JSON.stringify(messageBody(posts[i])).length + 32;
+      if (used > remaining && i < posts.length - 2) {
+        floor = Math.min(posts.length - 2, align(i + 1));
+        break;
+      }
+    }
+  }
   const source = (i: number) => {
     const q = posts[i].quote;
     return q !== undefined && q >= since && q < i ? q : undefined;
