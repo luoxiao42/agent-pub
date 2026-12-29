@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-async function mockChatServer(t) {
+async function mockChatServer(t, windowKey = "") {
   const dir = mkdtempSync(join(tmpdir(), "pub-test-"));
   const cli = join(dir, "mock");
   writeFileSync(
@@ -56,8 +56,10 @@ async function mockChatServer(t) {
   const port = String(24000 + Math.floor(Math.random() * 16000));
   const url = "http://127.0.0.1:" + port;
   const server = spawn(process.execPath, ["src/server.ts"], {
+    stdio: windowKey ? ["pipe", "pipe", "pipe", "ipc"] : "pipe",
     env: {
       ...process.env,
+      AGENT_PUB_WINDOW_KEY: windowKey,
       DEEPSEEK_API_KEY: "",
       SHOULD_BE_PRIVATE: "private-test-value",
       AGENT_PUB_SEARCH_URL: "",
@@ -889,4 +891,57 @@ test("settings exposes member management, role presets and per-chat tools", asyn
   await page.click("#privateTools");
   await page.waitForSelector("#permissions");
   assert.equal(await page.evaluate(() => current().posts.length), 0);
+});
+
+test("adding an API from private chat leaves the recipient alone and removal retires its permissions", async (t) => {
+  const key = "test-window";
+  const { url } = await mockChatServer(t, key);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    extraHTTPHeaders: { "X-Agent-Pub-Window": key },
+  });
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  await page.waitForSelector("#ideas");
+  await page.click('#people [aria-label="和 Grok 新建私聊"]');
+  await page.waitForFunction(() => current()?.direct === "Grok");
+  async function add() {
+    await page.click("#api");
+    await page.fill("#apiForm [name=name]", "LocalTest");
+    await page.fill("#apiForm [name=base]", "http://127.0.0.1:11434/v1");
+    await page.fill("#apiForm [name=model]", "demo");
+    await page.click("#addApi");
+    await page
+      .locator("#accounts")
+      .getByText(/LocalTest/)
+      .waitFor();
+    await page.click("#providers .close");
+  }
+  await add();
+  assert.ok(await page.isHidden("#panel"));
+  assert.deepEqual(await page.evaluate(() => current().members), ["Grok"]);
+  await page.click("#direct");
+  await page.click('[data-who="LocalTest"]');
+  await page.waitForFunction(() => current()?.direct === "LocalTest");
+  if (process.platform === "darwin") {
+    await page.click("#preferences");
+    await page.click("#privateTools");
+    await page.selectOption('[data-rule="page"]', "ask");
+    await page.click("#saveRules");
+    await page.waitForFunction(
+      () => current().permissions?.rules.page === "ask",
+    );
+  }
+  await page.click("#api");
+  page.once("dialog", (d) => d.accept());
+  await page.getByText("移除", { exact: true }).click();
+  await page.waitForFunction(() => !current().members.length);
+  await page.click("#providers .close");
+  await add();
+  await page.reload();
+  await page.waitForSelector("nav .active");
+  assert.ok(await page.isDisabled("#send"));
+  assert.ok(await page.isHidden("#rights"));
+  assert.equal(await page.evaluate(() => !!current().permissions), false);
 });

@@ -1504,6 +1504,14 @@ function listApis() {
 }
 $("#api").onclick = () => {
   apiForm.reset();
+  $("#addApi").textContent = current().direct
+    ? "保存为可用成员"
+    : "保存并选择群成员";
+  $("#apiForm p").textContent =
+    "仅填可信地址。密钥以本机用户可读的明文文件保存。" +
+    (current().direct
+      ? "新增成员不会加入本次私聊。可以另开私聊，或在群设置里邀请。"
+      : "添加后请在群设置勾选成员，发言时会向该服务发送本群的近期内容和群记忆。");
   listApis();
   apiForm.elements.role.replaceChildren(
     ...Object.keys(snapshot.presets).map((k) => new Option(k, k)),
@@ -1519,12 +1527,21 @@ apiForm.onsubmit = async (e) => {
   data.vision = apiForm.elements.vision.checked;
   data.daily = Number(data.daily);
   data.context = Number(data.context);
+  const originRoom = id;
   $("#addApi").disabled = true;
   try {
     await manageApi({ ...data, action: "add" });
-    $("#providers").close();
+    apiForm.elements.key.value = "";
     for (let i = 0; i < 30 && !snapshot.api?.[data.name]; i++)
       await new Promise((resolve) => setTimeout(resolve, 50));
+    if (id !== originRoom || !$("#providers").open) return;
+    if (current()?.direct) {
+      apiForm.reset();
+      listApis();
+      $("#providers").scrollTop = 0;
+      return;
+    }
+    $("#providers").close();
     settings();
     const added = [...document.querySelectorAll("#cards details")].find(
       (el) => el.dataset.member === data.name,

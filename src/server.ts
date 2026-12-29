@@ -285,7 +285,10 @@ function add(r: Room, launch = false, persisted = false) {
     r.until = 0;
   }
   const runner = usage.track(r.id, limited);
-  const box = r.direct && local ? new Toolbox() : undefined;
+  const box =
+    r.direct && local && r.members.includes(r.direct)
+      ? new Toolbox()
+      : undefined;
   if (box) {
     boxes.set(r.id, box);
     box.notify = () => {
@@ -374,6 +377,10 @@ async function manage(
         const r = t.r;
         delete r.profiles[name];
         delete r.sessions[name];
+        if (r.direct === name) {
+          boxes.get(r.id)?.revoke();
+          boxes.delete(r.id);
+        }
         if (r.members.includes(name)) {
           r.members = r.members.filter((a) => a !== name);
           if (r.next === name) r.next = r.members[0] || "Codex";
@@ -574,6 +581,7 @@ const handle: RequestListener = async (req, res) => {
       if (choose && !root) throw Error("请先选择一个项目目录");
       if (
         rooms.get(id) !== table ||
+        boxes.get(id) !== box ||
         table.r.phase !== "idle" ||
         table.r.updated !== observed
       )
