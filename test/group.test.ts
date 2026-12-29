@@ -296,3 +296,84 @@ test("chat leaves room for longer replies and tones down repeated emoji", () => 
     assert.equal(prompt().match(/建议 40 字内/g)?.length, 1);
   }
 });
+
+test("manuscripts stay local, only the selected reader receives the snapshot once", async () => {
+  const r = createRoom("demo");
+  const calls: {
+    who: string;
+    prompt: string;
+    session?: string;
+    web?: boolean;
+  }[] = [];
+  const t = new Table(
+    r,
+    async (who, prompt, session, _signal, _max, web) => {
+      calls.push({ who, prompt, session, web });
+      return { id: "response", text: "ok" };
+    },
+    () => {},
+  );
+  r.manuscript = { revision: 1, text: "unpublished" };
+  r.sessions.Codex = { read: 0, id: "old-session" };
+  const article = "@Grok " + "正文".repeat(12000) + "快照结束";
+  const send = () =>
+    t.send(
+      "请看 @Grok",
+      "group",
+      undefined,
+      undefined,
+      true,
+      undefined,
+      false,
+      { article, reader: "Codex" },
+    );
+  send();
+  assert.throws(send);
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].who, "Codex");
+  assert.equal(calls[0].session, undefined);
+  assert.equal(calls[0].web, false);
+  assert.ok(calls[0].prompt.includes(article));
+  assert.doesNotMatch(calls[0].prompt, /unpublished/);
+  assert.equal(r.sessions.Codex, undefined);
+  assert.equal(r.posts[0].article, article);
+  const dm = createRoom("dm", ["Codex"]);
+  dm.direct = "Codex";
+  dm.sourceGroup = r.id;
+  assert.doesNotMatch(
+    promptFor(dm, "Codex", 18000, undefined, r),
+    /快照结束|unpublished/,
+  );
+  t.send("接着闲聊", "group");
+  await tick();
+  assert.equal(calls.length, 3);
+  for (const call of calls.slice(1))
+    assert.doesNotMatch(call.prompt, /快照结束|unpublished/);
+  r.direct = "Codex";
+  assert.throws(send);
+});
+test("light chat starts fresh and keeps only recent history for a single reply", async () => {
+  const r = createRoom("demo");
+  const calls: string[] = [];
+  const t = new Table(
+    r,
+    async (who, prompt, session, signal, max, web) => {
+      assert.equal(session, undefined);
+      assert.equal(web, false);
+      calls.push(prompt);
+      return { text: "fine", id: "ephemeral" };
+    },
+    () => {},
+  );
+  t.send("标记旧消息" + "旧".repeat(2500), 0);
+  t.send("最近的消息", 0);
+  r.sessions.Codex = { read: 2, id: "old" };
+  t.send("@Codex 现在", "light", undefined, undefined, true);
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /最近的消息/);
+  assert.doesNotMatch(calls[0], /标记旧消息/);
+  assert.equal(r.sessions.Codex, undefined);
+  assert.equal(r.phase, "idle");
+});

@@ -127,20 +127,23 @@ function groupFor(who) {
   const r = current();
   return r && !r.direct && !r.work && r.members.includes(who) ? r.id : "";
 }
+function privateChat(a, button) {
+  const recent = rooms
+    .filter(
+      (r) =>
+        r.direct === a &&
+        r.sourceGroup === groupFor(a) &&
+        !r.archived &&
+        r.members.includes(a),
+    )
+    .sort((x, y) => y.updated - x.updated)[0];
+  if (recent) openPrivate(recent.id);
+  else return startDirect(a, button);
+}
 function privateAvatar(a, icon, label) {
   const b = btn("", (e) => {
     e.stopPropagation();
-    const recent = rooms
-      .filter(
-        (r) =>
-          r.direct === a &&
-          r.sourceGroup === groupFor(a) &&
-          !r.archived &&
-          r.members.includes(a),
-      )
-      .sort((x, y) => y.updated - x.updated)[0];
-    if (recent) openPrivate(recent.id);
-    else return startDirect(a, b);
+    return privateChat(a, b);
   });
   b.title = "和 " + label + " 私聊";
   b.setAttribute("aria-label", b.title);
@@ -456,9 +459,11 @@ function roomTitle(r) {
 function render() {
   const r = current();
   if (!r) return;
+  writing.sync(r);
   if (modeKey !== r.id + r.free) {
     modeKey = r.id + r.free;
-    $("#budget").value = r.free ? "free" : "group";
+    $("#budget").value =
+      r.light && !r.work ? "light" : r.free ? "free" : "group";
     hint();
   }
   if (r.direct) hint();
@@ -486,6 +491,7 @@ function render() {
                 : "") + roomTitle(room),
             room === r ? "active" : "",
           );
+          if (room.manuscript?.text) b.classList.add("hasManuscript");
           b.classList.toggle("pinned", !!room.pinned);
           b.title = room.title + (room.pinned ? " · 已置顶" : "");
           b.dataset.room = room.id;
@@ -617,6 +623,24 @@ function render() {
         );
         body.append(content);
       } else body.append(el("div", post.text, "text"));
+      if (post.article) {
+        const link = btn(
+          "查看稿件 · " + post.article.length.toLocaleString() + " 字符",
+          () => {
+            const preview = link.nextElementSibling;
+            preview.hidden = !preview.hidden;
+            link.textContent = preview.hidden
+              ? "查看稿件 · " + post.article.length.toLocaleString() + " 字符"
+              : "收起稿件";
+          },
+        );
+        link.className = "articleLink";
+        const preview = el("div", "", "articlePreview");
+        preview.hidden = true;
+        const edit = btn("用这版继续写", () => writing.open(post.article));
+        preview.append(edit, el("div", post.article, "text"));
+        body.append(link, preview);
+      }
       if (post.photo) {
         const img = el("img", "", "postPhoto");
         img.src = "/photos/" + post.photo.key;
@@ -677,16 +701,7 @@ function render() {
       const controls = el("div", "", "messageTools");
       controls.append(
         btn("回复", () => setQuote(index)),
-        btn("记住", async () => {
-          if (
-            confirm(
-              r.direct
-                ? "将前 360 字记在本次私聊中？"
-                : "把这条消息的前 360 字加入本群记忆？这会结束当前接力，之后群成员都能看到。",
-            )
-          )
-            await act("pin", { index });
-        }),
+        btn("记住", () => writing.remember(r, post)),
       );
       if (!r.direct && r.members.includes(post.who))
         controls.append(
@@ -831,6 +846,8 @@ function statusBar() {
   if (!r) return;
   const { phase, left, until, note } = r;
   const stages = r.stages || {};
+  for (const timer of document.querySelectorAll("[data-stage-start]"))
+    timer.textContent = seconds(Date.now() - Number(timer.dataset.stageStart));
   for (const field of document.querySelectorAll("[data-member-status]")) {
     const who = field.dataset.memberStatus;
     const value =
@@ -853,7 +870,10 @@ function statusBar() {
     working(r) && phase === "busy"
       ? r.work.stage +
         " · " +
-        r.active.map((a) => r.profiles[a]?.alias || a).join("、")
+        r.active.map((a) => r.profiles[a]?.alias || a).join("、") +
+        (r.work.mode === "edit" && r.work.stageStarted && r.active.length
+          ? " · " + seconds(Date.now() - r.work.stageStarted)
+          : "")
       : phase === "busy"
         ? (activities || next + " 正在思考") + "…"
         : phase === "wait"
@@ -863,7 +883,12 @@ function statusBar() {
               " 将在 " +
               Math.max(0, Math.ceil((until - Date.now()) / 1000)) +
               " 秒后发言"
-          : note;
+          : phase === "idle" &&
+              r.work?.finalVersion &&
+              r.work.finalVersion === r.work.versions.length &&
+              note.includes("请作者")
+            ? "已定稿 · V" + r.work.finalVersion
+            : note;
   if (state.dataset.key === r.id + phase + r.updated) {
     state.firstChild.textContent = label;
     return;
@@ -884,6 +909,12 @@ function statusBar() {
   if (left && r.members.length > 1)
     control(r.free || r.group ? "跳过 " + next : "跳过", "skip");
   if (left || working(r)) control("结束", "stop");
+  if (
+    phase === "idle" &&
+    r.work?.mode === "edit" &&
+    r.work.status === "stopped"
+  )
+    state.append(btn("重新改稿", () => openBrief("edit", true)));
 }
 setInterval(() => {
   if (["wait", "busy"].includes(current()?.phase)) statusBar();
@@ -896,11 +927,12 @@ chatWeb.checked = localStorage.getItem("pub.chatWeb") !== "off";
 const lookupKey = () =>
   current()?.direct ? "pub.search." + id : "pub.chatWeb";
 function networkHint() {
-  $("#networkHint").textContent = $("#chatLookup").hidden
-    ? ""
-    : chatWeb.checked
-      ? " · 按需联网"
-      : " · 搜索已关";
+  $("#networkHint").textContent =
+    $("#chatLookup").hidden || $("#budget").value === "light"
+      ? ""
+      : chatWeb.checked
+        ? " · 按需联网"
+        : " · 搜索已关";
 }
 chatWeb.onchange = () => {
   localStorage.setItem(lookupKey(), chatWeb.checked ? "auto" : "off");
@@ -949,6 +981,7 @@ function setShortcut(modifier) {
 }
 $("#sendShortcut").onchange = (e) => setShortcut(e.target.value === "modifier");
 input.oninput = () => {
+  writing.recall();
   freeze();
   photoHint();
 };
@@ -998,22 +1031,42 @@ function hint() {
   if (working(current())) {
     $("#hint").textContent = current().work.blind
       ? "独立终审期间不接受补充要求"
-      : "发送补充要求会重跑当前阶段";
+      : current().work.mode === "edit"
+        ? current().work.versions.length
+          ? "查看和下载不影响改稿进度"
+          : "合稿完成后即可下载，审稿意见收齐后一起显示"
+        : "发送补充要求会重跑当前阶段";
     return;
   }
   const value = $("#budget").value;
+  const r = current();
+  if (
+    value !== "0" &&
+    r?.work?.mode === "edit" &&
+    !r.since &&
+    r.members.every((a) => r.work.seats.some((s) => s.who === a))
+  ) {
+    $("#hint").textContent =
+      "追问附上任务版本。手改的文稿需点「发群里听意见」。";
+    return;
+  }
   $("#hint").textContent =
-    value === "free"
-      ? "同时思考，谁快谁发，最多调用 6 次"
-      : value === "group"
-        ? "同时思考，谁快谁先发，每人一次。@ 或引用只请对应成员"
-        : value === "0"
-          ? "本次不调用模型"
-          : value === "1"
-            ? "本次只请一位成员回复"
-            : "本次最多 " + value + " 条回复";
+    value === "light"
+      ? "1 位回复 · 仅带近期约 2,000 字符 · 不联网搜索"
+      : value === "free"
+        ? "同时思考，谁快谁发，最多调用 6 次"
+        : value === "group"
+          ? "全群最多 " +
+            (r?.members.length ?? 0) +
+            " 次调用 · @ 或引用只请对应成员"
+          : value === "0"
+            ? "本次不调用模型"
+            : value === "1"
+              ? "本次只请一位成员回复"
+              : "本次最多 " + value + " 条回复";
 }
 $("#budget").onchange = () => {
+  networkHint();
   hint();
   photoHint();
 };
@@ -1050,14 +1103,18 @@ $("form").onsubmit = async (e) => {
       text,
       opening: mode === "free" && text === invitations.get(target),
       web: !$("#chatLookup").hidden && chatWeb.checked,
-      budget: ["free", "group"].includes(mode) ? mode : Number(mode),
+      budget: ["free", "group", "light"].includes(mode) ? mode : Number(mode),
       quote,
     });
     invitations.delete(target);
     if (id === target) {
       setQuote();
       $("#budget").value =
-        mode === "free" || (mode === "0" && current()?.free) ? "free" : "group";
+        mode === "light"
+          ? "light"
+          : mode === "free" || (mode === "0" && current()?.free)
+            ? "free"
+            : "group";
       hint();
     }
   } catch (err) {
@@ -1070,6 +1127,8 @@ $("form").onsubmit = async (e) => {
     throw err;
   } finally {
     input.disabled = false;
+    writing.recall();
+    networkHint();
     input.focus();
   }
 };
@@ -1230,13 +1289,17 @@ async function startDirect(who, button, tools = false) {
   try {
     const linkGroup =
       !!groupFor(who) && (!$("#directPicker").open || $("#linkGroup").checked);
+    const from = id;
     const room = await act("direct", { text: who, linkGroup });
-    openPrivate(room, tools);
+    if (id === from) openPrivate(room, tools);
   } finally {
     button.disabled = false;
   }
 }
-$("#direct").onclick = () => pickDirect();
+$("#direct").onclick = () => {
+  $("#tools").close();
+  pickDirect();
+};
 function pickDirect(tools = false) {
   $("#directPicker h3").textContent = tools
     ? "选一位成员，新建私聊并设置权限"
@@ -1279,6 +1342,7 @@ const manager = $("#historyManager"),
 const selectedRooms = new Map();
 const hasDraft = (r) =>
   (r.direct && !inPanel && panel?.contentWindow?.privateView?.draft(r.id)) ||
+  writing.dirty(r.id) ||
   photoDrafts.has(r.id) ||
   !!(r.id === id ? input.value : drafts.get(r.id))?.trim();
 const lockedRoom = (r) => r.phase !== "idle" || working(r);
@@ -1341,7 +1405,7 @@ function showHistory() {
         "small",
         [
           r.id === id ? "当前" : "",
-          hasDraft(r) ? "有草稿" : "",
+          hasDraft(r) ? "有草稿" : r.manuscript?.text ? "有文稿" : "",
           check.disabled ? "未结束" : "",
           historyDate.format(r.updated),
           r.posts.length + " 条消息",
@@ -1424,6 +1488,9 @@ function confirmRemoval(list) {
       titles,
       list.length > 5 ? "另有 " + (list.length - 5) + " 个话题" : "",
       count ? "其中 " + count + " 个话题有未发送的草稿，也会丢失。" : "",
+      list.some((r) => r.manuscript?.text)
+        ? "保存的个人文稿也会一并删除，请先下载。"
+        : "",
       "本地记录和对应的 Token 统计将一起删除，无法撤销。独立终审副本、CLI 和服务商记录不受影响。",
     ]
       .filter(Boolean)
@@ -1855,7 +1922,7 @@ function listApis() {
         "今日 " +
           p.calls +
           " / " +
-          p.daily +
+          (p.daily || "不限") +
           " 次 · 已报告 " +
           p.tokens +
           " tokens · 上下文 " +
@@ -1863,6 +1930,38 @@ function listApis() {
           " 字",
       ),
     );
+    const limit = el("input", "");
+    limit.type = "number";
+    limit.min = "0";
+    limit.max = "1000";
+    limit.required = true;
+    limit.value = String(p.daily);
+    limit.setAttribute("aria-label", name + " 每日上限");
+    const controls = el("div", "", "quota");
+    const save = btn("保存上限", async () => {
+      if (!limit.reportValidity()) return;
+      const daily = limit.valueAsNumber;
+      if (
+        !daily &&
+        !confirm("取消 " + name + " 的本机每日请求上限？服务商可能收取费用。")
+      )
+        return;
+      save.disabled = true;
+      try {
+        await manageApi({ action: "limit", name, daily });
+        info.querySelector("p").textContent =
+          "已保存 · 今日已请求 " +
+          p.calls +
+          " 次 · 每日上限 " +
+          (daily || "不限");
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        save.disabled = false;
+      }
+    });
+    controls.append("每日上限", limit, save);
+    info.append(controls);
     row.append(info);
     if (p.env) row.append(el("small", "环境变量"));
     else
@@ -1952,6 +2051,7 @@ function renderReview(container, text, w, jump = true) {
         jump
       ) {
         const link = btn(word, () => {
+          writing.close();
           $("#desk").hidden = false;
           $("#viewDoc").value =
             w.blind && w.results[0]?.text.includes("## " + word + " ·")
@@ -1982,7 +2082,7 @@ const docVersion = (w, n = w.versions.length) => {
     for (const e of v.edits) lines[e.line - 1] = e.text;
   return lines.join("\n");
 };
-function openBrief(mode) {
+function openBrief(mode, restart = false) {
   // A jury is a single-reader snapshot. Start new group tasks at its source.
   const parent = current()?.work?.blind?.parent;
   if (parent && rooms.some((r) => r.id === parent)) select(parent);
@@ -1994,6 +2094,7 @@ function openBrief(mode) {
   $("#searchBox").hidden = true;
   $("#researchBox").hidden = edit;
   $("#researchWeb").checked = false;
+  $("#ownDraft").hidden = !edit || r.archived;
   $("#kind").textContent = edit ? "协作改稿" : "圆桌讨论";
 
   $("#goal").value =
@@ -2001,6 +2102,10 @@ function openBrief(mode) {
     (edit
       ? "保留作者的立场和语气，修补论证断点，改善开头和段落衔接。不添加事实或经历。"
       : "");
+  if (restart) {
+    $("#goal").value = w.goal;
+    $("#passes").value = String(w.rounds);
+  }
   $("#goal").placeholder = "这次希望讨论什么？希望得到什么判断？";
   $("#source").value = w ? docVersion(w) : "";
   $("#sourceFile").value = "";
@@ -2016,6 +2121,13 @@ function openBrief(mode) {
   $("#include").checked = !!summary;
   $("#include").disabled = !$("#background").value;
   $("#background").hidden = !summary;
+  if (restart) {
+    const previous = [w.context, ...w.instructions].filter(Boolean).join("\n");
+    $("#background").value = previous;
+    $("#include").disabled = !previous;
+    $("#include").checked = !!previous;
+    $("#background").hidden = !previous;
+  }
   $("#leaderLabel").textContent = edit ? "主编" : "主持人";
   $("#passes").hidden = !edit;
   $("#leader").replaceChildren();
@@ -2030,9 +2142,23 @@ function openBrief(mode) {
       label = el("label", ""),
       role = el("input", "");
     check.type = "checkbox";
-    check.checked = i < 4;
-    label.append(check, alias);
-    role.value = roles[i] || "独立补充";
+    const old = restart && w.seats.find((s) => s.who === who);
+    const api = snapshot.api?.[who];
+    const exhausted = api?.daily && api.calls >= api.daily;
+    check.checked = !exhausted && (restart ? !!old : i < 4);
+    check.disabled = !!exhausted;
+    label.append(
+      check,
+      alias +
+        (exhausted
+          ? "（今日 " +
+            api.calls +
+            "/" +
+            api.daily +
+            "，请在「＋ API 成员」调额）"
+          : ""),
+    );
+    role.value = old?.role || roles[i] || "独立补充";
     role.setAttribute("aria-label", alias + " 分工");
     role.maxLength = 100;
     row.dataset.who = who;
@@ -2040,6 +2166,8 @@ function openBrief(mode) {
     $("#seats").append(row);
   }
   estimate();
+  if (restart && selectedSeats().some((s) => s.who === w.lead))
+    $("#leader").value = w.lead;
   document.body.classList.remove("open");
   $("#brief").showModal();
   $("#brief").scrollTop = 0;
@@ -2095,9 +2223,11 @@ function estimate() {
           ? "请导入或粘贴原稿"
           : size > 30000
             ? "材料超过 30,000 字符"
-            : team.some((s) => !s.role)
-              ? "请填写分工"
-              : "";
+            : $("#include").checked && $("#background").value.length > 8000
+              ? "前序讨论和补充要求超过 8,000 字符，请精简"
+              : team.some((s) => !s.role)
+                ? "请填写分工"
+                : "";
   $("#runWork").disabled = !!issue;
   $("#runWork").textContent = issue || (edit ? "开始协作" : "开始圆桌");
 }
@@ -2166,7 +2296,21 @@ $("#solutions").onclick = () => {
   estimate();
 };
 $("#round").onclick = () => openBrief("round");
-$("#edit").onclick = () => openBrief("edit");
+$("#edit").onclick = () => {
+  const personal = !$("#writer").hidden
+    ? $("#articleText").value
+    : !current().work && current().manuscript?.text;
+  openBrief("edit");
+  if (personal) {
+    $("#source").value = personal;
+    estimate();
+  }
+};
+$("#ownDraft").onclick = () => {
+  const text = $("#source").value;
+  if (text.length > 40000) return alert("个人文稿最多 40,000 字符");
+  if (writing.open(text || undefined)) $("#brief").close();
+};
 $("#brief").oninput = (e) => {
   if (e.target !== $("#leader")) estimate();
 };
@@ -2542,6 +2686,7 @@ document.addEventListener("drop", (e) => {
   if (files.length !== 1 || !/[.](txt|md|markdown)$/i.test(files[0].name))
     return alert("请拖入一个 TXT 或 Markdown 文件");
   if (inPanel) return alert("请将稿件拖到群聊区");
+  if (!$("#writer").hidden && !$("#brief").open) return writing.load(files[0]);
   importText(files[0], true);
 });
 $("#sourceFile").onchange = (e) => importText(e.target.files[0]);
@@ -2591,7 +2736,48 @@ $("#wideDesk").onclick = () => {
   $("#wideDesk").textContent = wide ? "还原" : "展开";
 };
 $("#hideDesk").onclick = () => ($("#desk").hidden = true);
-$("#showDesk").onclick = () => ($("#desk").hidden = !$("#desk").hidden);
+$("#showDesk").onclick = () => {
+  if (!$("#writer").hidden) return writing.close();
+  $("#desk").hidden = !$("#desk").hidden;
+};
+function seconds(ms) {
+  return Math.max(0, Math.round(ms / 1000)) + " 秒";
+}
+$("#addRequest").onclick = () => {
+  const r = current(),
+    w = r.work,
+    dialog = $("#requestDialog");
+  $("#requestWarning").textContent =
+    "将取消本阶段未完成的请求，清除本阶段暂存的意见，" +
+    (w.stage === "交叉验收"
+      ? "返回主编重新合稿，再次验收。"
+      : "重新开始" + w.stage + "。");
+  $("#requestText").value = "";
+  $("#applyRequest").onclick = async () => {
+    const text = $("#requestText").value.trim();
+    if (!text) return $("#requestText").focus();
+    if (
+      id !== r.id ||
+      !working(current()) ||
+      current().work.stage !== w.stage ||
+      current().work.round !== w.round
+    ) {
+      $("#requestWarning").textContent =
+        "任务进度已变化，请复制要求并关闭窗口，查看最新进度。";
+      return;
+    }
+    $("#applyRequest").disabled = true;
+    try {
+      await act("instruct", { text });
+      dialog.close();
+    } finally {
+      $("#applyRequest").disabled = false;
+    }
+  };
+  dialog.showModal();
+  $("#requestText").focus();
+};
+$("#cancelRequest").onclick = () => $("#requestDialog").close();
 function workView(r) {
   const w = r.work,
     busy = working(r);
@@ -2605,16 +2791,67 @@ function workView(r) {
   $("#showDesk").hidden = !w;
   $("#chatLookup").hidden = !!w || !r.members.some((a) => snapshot.research[a]);
   networkHint();
-  $("form").hidden = Boolean(w?.blind && busy);
+  const editing = w?.mode === "edit";
+  $("form").hidden = Boolean((w?.blind || editing) && busy);
+  $("#editBar").hidden = !editing;
+  $("#addRequest").hidden = !busy;
+  $("#getDraft").hidden = !w?.versions.length;
+  const final = w?.finalVersion && w.finalVersion === w.versions.length;
+  $("#getDraft").textContent = final
+    ? "下载定稿"
+    : busy
+      ? "下载当前合稿"
+      : "下载所选全文";
+  $("#readDraft").textContent = !w?.versions.length
+    ? "查看原稿"
+    : final
+      ? "查看定稿"
+      : "预览全文";
+  $("#readDraft").onclick = () => {
+    writing.close();
+    $("#desk").hidden = false;
+    if (w.versions.length && !final) reviewDraft(w).view = "preview";
+    $("#viewDoc").value = final ? "final" : w.versions.length ? "diff" : "0";
+    showDocument();
+  };
+  const copyDraft = $("#copyDraft");
+  copyDraft.hidden = !w?.versions.length;
+  copyDraft.textContent = final ? "复制定稿" : "复制全文";
+  copyDraft.onclick = async () => {
+    await navigator.clipboard.writeText(
+      final ? docVersion(w) : selectedText(w),
+    );
+    if (current()?.work !== w) return;
+    copyDraft.textContent = "已复制";
+    setTimeout(() => {
+      if (current()?.work === w)
+        copyDraft.textContent = final ? "复制定稿" : "复制全文";
+    }, 1400);
+  };
+  $("#getDraft").onclick = () => {
+    const text = final ? docVersion(w) : selectedText(w);
+    downloadDocument(
+      w.title +
+        "-" +
+        (final ? "定稿" : "合稿") +
+        "-V" +
+        w.versions.length +
+        ".md",
+      text,
+      false,
+    );
+  };
   $("#summary").hidden = busy;
   $("#settings").hidden = busy;
   document.body.classList.toggle("inTask", busy);
   input.maxLength = busy ? 1500 : 3000;
   input.placeholder = busy
     ? "补充作者要求，发送后重跑当前阶段…"
-    : r.direct
-      ? "发消息给 " + r.direct + "…"
-      : "抛出一个话题，或用 @ 指定谁先说…";
+    : editing
+      ? "追问成员，不会自动修改正文…"
+      : r.direct
+        ? "发消息给 " + r.direct + "…"
+        : "抛出一个话题，或用 @ 指定谁先说…";
   if (!w) return;
   const edit = w.mode === "edit";
   $("#docTitle").textContent = w.title;
@@ -2633,6 +2870,23 @@ function workView(r) {
     w.stage,
   );
   const total = groupStage ? w.seats.length - (edit ? 1 : 0) : 1;
+  const failures = w.failures || [];
+  const missing = failures.filter(
+    (x) => x.stage === w.stage && x.round === w.round,
+  ).length;
+  $("#workFailures").hidden = !failures.length;
+  $("#workFailures").textContent = failures
+    .map(
+      (x) =>
+        (r.profiles[x.who]?.alias || x.who) +
+        " · 第" +
+        x.round +
+        "轮" +
+        x.stage +
+        "：" +
+        x.reason,
+    )
+    .join("；");
   $("#progress").hidden = !busy;
   $("#progress").textContent =
     w.status === "paused"
@@ -2641,10 +2895,10 @@ function workView(r) {
         ? "第 " + w.round + " / 2 次匿名评阅 · 两次完成后揭晓"
         : groupStage
           ? "已交 " +
-            (total - r.active.length) +
+            (total - r.active.length - missing) +
             " / " +
             total +
-            " 份 · 收齐后一起公开"
+            (missing ? " 份 · " + missing + " 份未交" : " 份 · 收齐后一起公开")
           : edit
             ? "正在逐行合并修改"
             : "正在梳理共识、分歧和待验证项";
@@ -2677,6 +2931,28 @@ function workView(r) {
               : ""),
         r.active.includes(s.who) && busy ? "thinking" : "",
       );
+      if (edit) {
+        const submitted = w.submitted?.find((x) => x.who === s.who);
+        const last = w.results.findLast((x) => x.who === s.who);
+        if (busy && r.active.includes(s.who) && w.stageStarted) {
+          const timer = el("span", seconds(Date.now() - w.stageStarted));
+          timer.dataset.stageStart = w.stageStarted;
+          label.append(" · ", timer);
+        } else if (
+          failures.some(
+            (x) =>
+              x.who === s.who && x.stage === w.stage && x.round === w.round,
+          )
+        ) {
+          label.append(" · 未交");
+        } else if (
+          submitted ||
+          (!busy && last && (last.stage === w.stage || s.who === w.lead))
+        ) {
+          const ms = (submitted || last).elapsedMs;
+          label.append(" · 已交" + (ms == null ? "" : " " + seconds(ms)));
+        }
+      }
       label.title = s.role;
       return label;
     }),
@@ -2739,7 +3015,9 @@ function report(w) {
         x.who +
         " · 第 " +
         x.round +
-        " 轮\n\n" +
+        " 轮" +
+        (x.elapsedMs == null ? "" : " · " + seconds(x.elapsedMs)) +
+        "\n\n" +
         x.text +
         (x.evidence?.used ? "\n\n" + sourceText(x.evidence) : ""),
     ),
@@ -2859,6 +3137,12 @@ function showDocument() {
         }),
       );
   }
+  const editDoc = $("#editDoc");
+  editDoc.hidden =
+    !!w.blind ||
+    current().archived ||
+    !(diffs || n === "final" || n === "summary" || /^\d+$/.test(n));
+  editDoc.onclick = () => writing.open(diffs ? selectedText(w) : text);
   const save = $("#saveDoc"),
     copy = $("#copyDoc");
   const preview = diffs && reviewDraft(w).view === "preview";
@@ -2878,21 +3162,28 @@ function showDocument() {
     setTimeout(() => (copy.textContent = "复制"), 1400);
   };
   save.onclick = () => {
-    const link = el("a", "");
     const label = full
       ? "全文对比"
       : preview
         ? "定稿预览"
         : $("#viewDoc").selectedOptions[0].text;
-    link.download = w.title + "-" + label + (full ? ".html" : ".md");
-    link.href = URL.createObjectURL(
-      new Blob([full ? exportComparison(w.title) : download()], {
-        type: full ? "text/html;charset=utf-8" : "text/markdown;charset=utf-8",
-      }),
+    downloadDocument(
+      w.title + "-" + label + (full ? ".html" : ".md"),
+      full ? exportComparison(w.title) : download(),
+      full,
     );
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
+}
+function downloadDocument(filename, text, full) {
+  const link = el("a", "");
+  link.download = filename;
+  link.href = URL.createObjectURL(
+    new Blob([text], {
+      type: full ? "text/html;charset=utf-8" : "text/markdown;charset=utf-8",
+    }),
+  );
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 function jury(w, n) {
   const people = Object.keys(snapshot.versions).filter(
@@ -3072,10 +3363,12 @@ async function refreshUsage() {
     body.append(
       el(
         "p",
-        "想省一点？用「只答一次」再 @ 一位成员。用「只记录」不会调用模型。",
+        "想省一点？普通群聊可选「省量单答」。只请一位、缩短聊天历史、关闭搜索。选「只记录」不调用模型。",
       ),
     );
   } catch {
     if (request === usageRequest) body.textContent = "暂时读不到用量，请重试。";
   }
 }
+
+const writing = initWriting();

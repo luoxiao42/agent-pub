@@ -1,6 +1,7 @@
 import { cite, guidance, type Channel, type Evidence } from "./research.ts";
 import { blindPrompt, compare, reveal, type Blind } from "./blind.ts";
-import { scope, type Room, type Table } from "./room.ts";
+import { scope } from "./profiles.ts";
+import type { Room, Table } from "./room.ts";
 
 type Stage =
   | "独立终审"
@@ -14,6 +15,7 @@ type Seat = { who: string; role: string };
 type Edit = { line: number; text: string; why: string };
 type Revision = { edits: Edit[]; note: string; label: string };
 type Result = {
+  elapsedMs?: number;
   evidence?: Evidence;
   who: string;
   stage: Stage;
@@ -40,7 +42,9 @@ export type Work = {
   results: Result[];
   versions: Revision[];
   pending: Result[];
+  failures?: { who: string; stage: Stage; round: number; reason: string }[];
   status: "running" | "paused" | "done" | "stopped";
+  stageStarted?: number;
   calls: number;
 };
 function check(ok: unknown, msg = "参数有误"): asserts ok {
@@ -260,7 +264,7 @@ export function workPrompt(w: Work, who: string, channel?: Channel) {
     主编合稿:
       '你是主编。根据审稿和验收意见作实质取舍，保留原作者语气、立场、事实、日期、数字、标题、注释和Markdown标记。禁止新增未经证实的事实或经历。不要把文章磨成标准答案。只输出合法 JSON，形如 {"note":"采纳了谁的哪条建议、未采纳什么及理由、需作者决定的事","edits":[{"line":23,"text":"替换后该行完整正文","why":"依据哪条意见，解决什么问题"}]}。line 是当前原文 L 后的整数，每行最多一次，不输出未改动行。禁止改资料与注释、参考文献、空行，保留原行所有〔数字〕脚注，不增删链接。text 不含行号和换行，删除整行才给空串。尽量少改，通常3–10处。若已无必要改动可空数组。第二轮只修验收指出的实质问题。',
     交叉验收:
-      "通读当前合稿，依据原稿改动记录、用户要求和审稿意见，查错改、事实或语气漂移、未解决的关键逻辑问题。首行只写 [PASS] 或 [REVISE]。仅有必须修复的问题才退修并给出准确行号和建议文本。说明验收证据，保留可选意见。不要声称核实了外部事实。",
+      "通读当前合稿，依据原稿改动记录、用户要求和审稿意见，查错改、事实或语气漂移、未解决的关键逻辑问题。首行只写 [PASS] 或 [REVISE]。仅有必须修复的问题才退修并给出准确行号和建议文本。通过时只用一两句指出关键行号和通过依据，避免复述全文。退修时说明证据和具体修法。不要声称核实了外部事实。",
   };
   if (w.solutions) {
     instructions.独立思考 =
@@ -355,8 +359,38 @@ export function selectVersion(
 export class Workshop {
   table: Table;
   job?: AbortController;
-  constructor(table: Table) {
+  deadlineMs: number;
+  constructor(table: Table, deadlineMs = 425_000) {
+    this.deadlineMs = deadlineMs;
     this.table = table;
+  }
+  // Also bound runners that ignore their abort signal or hang after process exit.
+  async run(
+    who: string,
+    prompt: string,
+    job: AbortController,
+    tokens: number,
+    web: boolean,
+  ) {
+    const ctrl = new AbortController();
+    const signal = AbortSignal.any([job.signal, ctrl.signal]);
+    const timer = setTimeout(
+      () => ctrl.abort(new Error("工作成员响应超时")),
+      this.deadlineMs,
+    );
+    try {
+      const aborted = new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+      return await Promise.race([
+        this.table.run(who, prompt, undefined, signal, tokens, web),
+        aborted,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   pause(note = "工作已暂停") {
     const r = this.table.r,
@@ -405,7 +439,15 @@ export class Workshop {
         const todo = participants(w).filter(
           (a) => !w.pending.some((p) => p.who === a && p.round === w.round),
         );
+        const review =
+          w.mode === "edit" &&
+          (w.stage === "独立审稿" || w.stage === "交叉验收");
+        if (review && w.failures)
+          w.failures = w.failures.filter(
+            (x) => x.stage !== w.stage || x.round !== w.round,
+          );
         r.active = todo;
+        w.stageStarted = Date.now();
         r.note = "";
         r.until = 0;
         t.save();
@@ -425,35 +467,57 @@ export class Workshop {
               Buffer.byteLength(prompt) < 205000,
               "累积材料过长，请以当前稿新建精简任务",
             );
-            const { text, evidence } = await t.run(
-              who,
-              prompt,
-              undefined,
-              job.signal,
-              w.blind || w.stage === "主编合稿" ? 8192 : 2048,
-              !!channel,
-            );
-            if (this.job !== job) return;
-            check(text.trim() && text.length <= 30000, "回复无效或过长");
-            if (w.stage === "主编合稿") revise(w, text);
-            if (w.stage === "交叉验收")
-              check(
-                /^\[(PASS|REVISE)\]/.test(text.trim()),
-                who + " 验收缺少明确结论，请继续重试",
+            try {
+              const started = Date.now();
+              const { text, evidence } = await this.run(
+                who,
+                prompt,
+                job,
+                w.blind || w.stage === "主编合稿" ? 8192 : 2048,
+                !!channel,
               );
-            w.pending.push({
-              who,
-              text: text.trim(),
-              ...(evidence ? { evidence } : {}),
-              stage: w.stage,
-              round: w.round,
-            });
+              if (this.job !== job) return;
+              check(text.trim() && text.length <= 30000, "回复无效或过长");
+              if (w.stage === "主编合稿") revise(w, text);
+              if (w.stage === "交叉验收")
+                check(
+                  /^\[(PASS|REVISE)\]/.test(text.trim()),
+                  who + " 验收缺少明确结论，请继续重试",
+                );
+              w.pending.push({
+                who,
+                elapsedMs: Date.now() - started,
+                text: text.trim(),
+                ...(evidence ? { evidence } : {}),
+                stage: w.stage,
+                round: w.round,
+              });
+            } catch (err) {
+              if (this.job !== job) return;
+              if (!review) throw err;
+              const message = err instanceof Error ? err.message : "";
+              const reason = message.startsWith(who + " 今日请求次数已达上限")
+                ? "今日请求次数已达上限，可在「＋ API 成员」提高上限"
+                : /超时|超过 .* 秒|timeout/i.test(message)
+                  ? "等待回复超时"
+                  : message.includes("验收缺少明确结论")
+                    ? "验收缺少明确结论"
+                    : "未能提交有效回复";
+              (w.failures ??= []).push({
+                who,
+                stage: w.stage,
+                round: w.round,
+                reason,
+              });
+            }
             r.active = r.active.filter((a) => a !== who);
             t.save();
           }),
         );
         if (this.job !== job) return;
         const stage = w.stage;
+        if (review && !w.pending.length)
+          return this.pause(stage + "无人成功提交，请检查成员后点「继续」重试");
         if (w.blind) {
           if (w.round === 1) {
             w.round = 2;
@@ -478,7 +542,7 @@ export class Workshop {
         for (const item of w.pending) {
           if (stage === "主编合稿") {
             const v = revise(w, item.text);
-            w.versions.push(v);
+            if (v.edits.length || !w.versions.length) w.versions.push(v);
             item.text = "完成 " + v.edits.length + " 处修改。\n" + v.note;
           }
           if (stage === "交叉验收" && item.text.startsWith("[REVISE]"))
@@ -505,7 +569,9 @@ export class Workshop {
               ? "圆桌纪要已生成"
               : rejected
                 ? "已达修改轮数，仍有退修意见，请作者决定"
-                : "交叉验收通过，请作者定稿",
+                : w.failures?.length
+                  ? "部分成员未完成审稿或验收，请作者确认"
+                  : "交叉验收通过，请作者定稿",
           );
         }
         if (stage === "交叉验收") w.round++;

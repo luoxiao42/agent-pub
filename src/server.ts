@@ -134,6 +134,11 @@ const portraits = existsSync(join(dir, "portraits.png"));
 db.exec(
   "CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY,data TEXT)",
 );
+type Memo = { key: string; text: string };
+const memoRow = db.prepare("SELECT data FROM preferences WHERE id=2").get();
+let notebook: { revision: number; notes: Memo[] } = memoRow
+  ? JSON.parse(String(memoRow.data))
+  : { revision: 0, notes: [] };
 const fresh = (source?: Room) => {
   const room = createRoom(
     "新话题",
@@ -165,6 +170,7 @@ function snapshot() {
           return c ? [[a, specialties[c]]] : [];
         }),
       ),
+      notebook,
       canSearch: !!process.env.AGENT_PUB_SEARCH_URL,
       versions,
       api: providers.publicInfo(),
@@ -183,7 +189,19 @@ function snapshot() {
             permissions: boxes.get(r.id)?.view(),
             stages: table.status(),
             sessions: undefined,
-            work: r.work ? { ...r.work, pending: undefined } : undefined,
+            work: r.work
+              ? {
+                  ...r.work,
+                  pending: undefined,
+                  submitted:
+                    r.work.mode === "edit"
+                      ? r.work.pending.map(({ who, elapsedMs }) => ({
+                          who,
+                          elapsedMs,
+                        }))
+                      : undefined,
+                }
+              : undefined,
           };
         })
         .sort(
@@ -346,6 +364,7 @@ const files = new Map([
   ["/brand.png", "image/png"],
   ["/fish.jpg", "image/jpeg"],
   ["/review.js", "text/javascript"],
+  ["/writing.js", "text/javascript"],
   ["/app.js", "text/javascript"],
   ["/style.css", "text/css"],
 ]);
@@ -368,7 +387,8 @@ async function manage(
       if (raw.length > 12000) throw Error();
     }
     const data = JSON.parse(raw);
-    if (data.action === "remove") {
+    if (data.action === "limit") providers.setDaily(data.name, data.daily);
+    else if (data.action === "remove") {
       const name = data.name;
       if (!providers.items.has(name) || name === providers.envName)
         throw Error();
@@ -563,6 +583,10 @@ const handle: RequestListener = async (req, res) => {
     const {
       id,
       action,
+      revision,
+      notes,
+      article,
+      reader,
       text,
       budget,
       opening,
@@ -673,11 +697,65 @@ const handle: RequestListener = async (req, res) => {
       const fallback = changeHistory(keys, action);
       active = rooms.has(id) ? id : fallback;
     } else if (!table) throw Error();
-    else if (
+    else if (action === "manuscript") {
+      const r = table.r;
+      if (
+        r.direct ||
+        r.archived ||
+        typeof text !== "string" ||
+        text.length > 40000
+      )
+        throw Error("工作区 · 请检查文稿，最多 40,000 字符");
+      if (revision !== (r.manuscript?.revision ?? 0))
+        return res.writeHead(409).end("另一窗口已改稿，请先下载这份草稿再刷新");
+      r.manuscript = { text, revision: revision + 1 };
+      if (!r.posts.length && r.title === "新话题" && text.trim())
+        r.title =
+          "文稿 · " +
+          Array.from(text.trim().split("\n")[0]).slice(0, 24).join("");
+      table.save();
+    } else if (action === "notebook") {
+      if (revision !== notebook.revision)
+        return res.writeHead(409).end("备忘有更新，请重新打开");
+      if (!Array.isArray(notes) || notes.length > 40)
+        throw Error("请先整理备忘，最多 40 条");
+      const clean = notes.map((n) => {
+        if (
+          typeof n?.text !== "string" ||
+          !n.text.trim() ||
+          n.text.length > 240 ||
+          typeof n.key !== "string" ||
+          n.key.trim().length < 2 ||
+          n.key.length > 32
+        )
+          throw Error("请先填写关键词和备忘内容");
+        return { key: n.key.trim(), text: n.text.trim() };
+      });
+      const next = { revision: revision + 1, notes: clean };
+      db.prepare("INSERT OR REPLACE INTO preferences VALUES(2,?)").run(
+        JSON.stringify(next),
+      );
+      notebook = next;
+      broadcast();
+    } else if (action === "feedback") {
+      if (
+        observed !== table.r.updated ||
+        !table.r.members.length ||
+        !table.r.members.every(
+          (a) => available.includes(a) || (reader && a !== reader),
+        )
+      )
+        return res.writeHead(409).end("请重新确认群聊和收稿成员");
+      table.send(text, "group", undefined, undefined, false, undefined, false, {
+        article,
+        reader,
+      });
+    } else if (
       observed !== undefined &&
       observed !== table.r.updated &&
       [
         "work",
+        "instruct",
         "revision",
         "finalize",
         "handoff",
@@ -732,7 +810,13 @@ const handle: RequestListener = async (req, res) => {
       else if (action === "pause") job.pause();
       else if (action === "continue" && table.r.phase === "paused")
         void job.start();
-      else if (action === "send") job.instruct(text);
+      else if (
+        action === "instruct" ||
+        (action === "send" && table.r.work?.mode !== "edit")
+      )
+        job.instruct(text);
+      else if (action === "send")
+        throw Error("请点「补充改稿要求」，确认后再重新处理");
       else if (action !== "freeze") throw Error("工作区 · 请先结束当前任务");
     } else if (action === "send" && typeof text === "string") {
       if (box?.pending) throw Error("请先处理权限请求");

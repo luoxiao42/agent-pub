@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
-import { createRoom, Table, type Runner } from "../src/room.ts";
+import { createRoom, promptFor, Table, type Runner } from "../src/room.ts";
 import {
   createWork,
   Workshop,
@@ -212,4 +212,109 @@ test("solution discussion uses a separate brief and does not execute development
   w.solutions = true;
   w.stage = "圆桌纪要";
   assert.match(workPrompt(w, w.lead), /不编写代码[^]*候选方案[^]*最小试验/);
+});
+
+test("one failed reviewer leaves the full manuscript and other reviews available without unanimous approval", async () => {
+  const prompts: string[] = [];
+  const { r, w, j } = setup(async (a, p) => {
+    prompts.push(p);
+    if (a === "Grok") throw Error("Grok 今日请求次数已达上限 secret");
+    await tick();
+    if (a === "Codex") return result(patch("修订〔1〕"));
+    return result(
+      p.includes("当前阶段【交叉验收】") ? "[PASS] 同意" : "真实建议",
+    );
+  }, "edit");
+  await j.start();
+  assert.equal(w.status, "done");
+  assert.equal(w.results.length, 3);
+  for (const p of prompts) assert.match(p, /L3 结尾/);
+  assert.match(prompts[2], /真实建议/);
+  for (const p of prompts.slice(-2)) assert.match(p, /L1 修订/);
+  assert.equal(w.failures?.length, 2);
+  assert.match(w.failures![0].reason, /上限/);
+  assert.doesNotMatch(JSON.stringify(r), /secret|交叉验收通过/);
+  assert.match(r.note, /部分成员/);
+  assert.match(promptFor(r, "Grok"), /修订〔1〕/);
+});
+test("an unresponsive reviewer is cancelled and cannot block editing", async () => {
+  let cancelled = 0;
+  const { t, w } = setup(async (a, p, _id, signal) => {
+    if (a === "Grok") {
+      signal.addEventListener("abort", () => cancelled++);
+      return new Promise(() => {});
+    }
+    if (a === "Codex") return result(patch("改稿〔1〕"));
+    return result(p.includes("当前阶段【交叉验收】") ? "[PASS]" : "意见");
+  }, "edit");
+  await new Workshop(t, 25).start();
+  assert.equal(cancelled, 2);
+  assert.equal(w.status, "done");
+  assert.match(w.failures![0].reason, /超时/);
+});
+test("all failed reviews and editor failures pause for manual retry without discarding successful stages", async () => {
+  let unavailable = true,
+    editorDown = true;
+  const { r, w, j } = setup(async (a, p) => {
+    if (unavailable) throw Error("unavailable");
+    if (a === "Codex") {
+      if (editorDown) throw Error("editor unavailable");
+      return result(patch("改稿〔1〕"));
+    }
+    return result(p.includes("当前阶段【交叉验收】") ? "[PASS]" : "意见");
+  }, "edit");
+  await j.start();
+  assert.equal(w.status, "paused");
+  assert.equal(w.stage, "独立审稿");
+  assert.equal(r.posts.length, 0);
+  unavailable = false;
+  await j.start();
+  assert.equal(w.status, "paused");
+  assert.equal(w.stage, "主编合稿");
+  assert.equal(w.results.length, 2);
+  editorDown = false;
+  await j.start();
+  assert.equal(w.status, "done");
+  assert.equal(w.failures?.length, 0);
+  assert.equal(w.calls, 8);
+  assert.match(r.note, /交叉验收通过/);
+});
+test("stopped editing follow-ups stay inside the selected team and respect forgetting", () => {
+  const { r, w, j } = setup(async () => result(""), "edit");
+  w.source = "原稿首段" + "稿".repeat(9000) + "稿件尾段";
+  j.stop();
+  r.posts.push({ who: "你", time: Date.now(), text: "看得到稿件吗？" });
+  const p = promptFor(r, "Grok", 1000);
+  assert.match(p, /原稿首段.*稿件尾段/);
+  assert.match(p, /看得到稿件吗/);
+  r.posts.push({ who: "你", time: Date.now(), text: "谢谢大家！" });
+  assert.doesNotMatch(promptFor(r, "Grok"), /稿件尾段|看得到稿件吗/);
+  r.posts.push({ who: "你", time: Date.now(), text: "结尾再想一想" });
+  assert.match(promptFor(r, "Grok"), /稿件尾段/);
+  const other = { ...r, work: undefined };
+  assert.doesNotMatch(promptFor(other, "Grok"), /稿件尾段/);
+  assert.doesNotMatch(promptFor({ ...r, direct: "Grok" }, "Grok"), /稿件尾段/);
+  assert.doesNotMatch(promptFor({ ...r, since: 1 }, "Grok"), /稿件尾段/);
+  w.seats = w.seats.filter((s) => s.who !== "Grok");
+  assert.doesNotMatch(promptFor(r, "Grok"), /稿件尾段/);
+  assert.doesNotMatch(promptFor(r, "Codex"), /稿件尾段/);
+});
+
+test("a second merge with no changes keeps one version and records each response time", async () => {
+  let merges = 0;
+  const { w, j } = setup(async (a, p) => {
+    if (p.includes("当前阶段【独立审稿】")) return result("意见");
+    if (p.includes("当前阶段【主编合稿】")) {
+      merges++;
+      return result(patch("新开头〔1〕"));
+    }
+    return result(merges === 1 ? "[REVISE] 复核" : "[PASS] 通过");
+  }, "edit");
+  await j.start();
+  assert.equal(merges, 2);
+  assert.equal(w.versions.length, 1);
+  assert.equal(w.results.length, 8);
+  assert.ok(
+    w.results.every((x) => x.elapsedMs !== undefined && x.elapsedMs >= 0),
+  );
 });

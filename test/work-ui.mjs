@@ -35,7 +35,7 @@ if(args.includes("streaming-json")){
 if(!args.includes("web_search")||args.includes("--disable-web-search"))process.exit(7);
 for(const e of [{type:"tool_call",toolCallId:"w",rawInput:{variant:"WebSearch"}},{type:"tool_call_update",toolCallId:"w",status:"completed",rawOutput:{action:{query:"site:x.com 示例"}}},{type:"text",data:text+" https://x.com/demo/status/101"},{type:"end",stopReason:"end_turn"}])console.log(JSON.stringify(e))
 }
-else if(!codex)setTimeout(()=>console.log(text),250);
+else if(!codex)setTimeout(()=>console.log(text),stage==="独立审稿"?1500:250);
 else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.completed",item:{type:"agent_message",text}},{type:"turn.completed"}])console.log(JSON.stringify(event));
 `,
       { mode: 0o700 },
@@ -127,6 +127,11 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     assert.equal(await page.isChecked("#include"), true);
     await page.selectOption("#passes", "1");
     await page.click("#runWork");
+    await page.click("#addRequest");
+    assert.ok(await page.locator("footer form").isHidden());
+    await page.click("#cancelRequest");
+    await page.click("#readDraft");
+    assert.equal(await page.inputValue("#viewDoc"), "0");
     await page.waitForFunction(
       () => current().work?.mode === "edit" && current().work.status === "done",
     );
@@ -140,6 +145,21 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     assert.equal(await page.locator("#paper b").count(), 0);
     assert.ok(await page.locator("#paper mark").count());
     await page.locator(".change input").last().uncheck();
+    assert.match(await page.innerText("#assignments"), /已交 .*秒/);
+    await page.click("#editDoc");
+    assert.equal(await page.inputValue("#articleText"), "开头更好了\n\n原结尾");
+    await page.fill("#articleText", "自己另加一段\n\n保留原结尾");
+    await page.click("#saveArticle");
+    await page.waitForFunction(() =>
+      current().manuscript?.text.includes("自己另加"),
+    );
+    await page.click("#closeWriter");
+    const selectedDownload = page.waitForEvent("download");
+    await page.click("#getDraft");
+    assert.equal(
+      readFileSync(await (await selectedDownload).path(), "utf8"),
+      "开头更好了\n\n原结尾",
+    );
     await page.locator(".change .jump").last().click();
     assert.equal(
       await page
@@ -186,6 +206,12 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
       await page.goto(url);
     }
     await restart();
+    await page.click("#write");
+    assert.equal(
+      await page.inputValue("#articleText"),
+      "自己另加一段\n\n保留原结尾",
+    );
+    await page.click("#closeWriter");
     await page.getByRole("button", { name: "独立终审" }).click();
     assert.equal(await page.isDisabled("#runBlind"), true);
     await page.selectOption("#candidate", "1");
@@ -265,6 +291,18 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await restart();
     await page.selectOption("#viewDoc", "handoff");
     assert.equal(await page.inputValue(".promptEditor"), "只实现第一阶段");
+    await page.click("#edit");
+    await page.fill("#source", original);
+    await page.fill("#goal", "保留原结尾");
+    await page.uncheck("#include");
+    await page.click("#runWork");
+    await page.waitForFunction(() => current().work?.status === "paused");
+    assert.match(await page.innerText("#workFailures"), /独立审稿/);
+    await page.locator("#state").getByText("结束", { exact: true }).click();
+    await page.getByText("重新改稿", { exact: true }).click();
+    assert.equal(await page.inputValue("#source"), original);
+    assert.equal(await page.inputValue("#goal"), "保留原结尾");
+    assert.equal(await page.evaluate(() => current().work.status), "stopped");
     assert.deepEqual(errors, []);
   },
 );

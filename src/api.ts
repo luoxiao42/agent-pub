@@ -38,7 +38,7 @@ export function parseProvider(input: Provider): Provider {
     typeof role !== "string" ||
     !Object.hasOwn(presets, role) ||
     !Number.isInteger(daily) ||
-    daily < 1 ||
+    daily < 0 ||
     daily > 1000 ||
     !Number.isInteger(context) ||
     context < 1000 ||
@@ -113,6 +113,13 @@ export class Providers {
         this.items.set(p.name, parseProvider(p));
     if (process.env.DEEPSEEK_API_KEY && !this.items.has("DeepSeek")) {
       this.envName = "DeepSeek";
+      // Store only the local quota. Never serialize a key supplied by the environment.
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS env_api_limits(name TEXT PRIMARY KEY,daily INTEGER NOT NULL)",
+      );
+      const limit = db
+        .prepare("SELECT daily FROM env_api_limits WHERE name=?")
+        .get(this.envName);
       this.items.set(
         "DeepSeek",
         parseProvider({
@@ -121,10 +128,29 @@ export class Providers {
           model: "deepseek-flash",
           key: process.env.DEEPSEEK_API_KEY.trim(),
           role: "大肥鱼",
-          daily: 30,
+          daily: Number(limit?.daily ?? 30),
           context: 6000,
         }),
       );
+    }
+  }
+  setDaily(name: string, daily: number) {
+    const p = this.items.get(name);
+    if (!p) throw Error("API 成员未配置");
+    const updated = parseProvider({ ...p, daily });
+    if (name === this.envName) {
+      this.db
+        .prepare("INSERT OR REPLACE INTO env_api_limits VALUES(?,?)")
+        .run(name, daily);
+      this.items.set(name, updated);
+      return;
+    }
+    this.items.set(name, updated);
+    try {
+      this.save();
+    } catch (err) {
+      this.items.set(name, p);
+      throw err;
     }
   }
   save() {
@@ -178,8 +204,16 @@ export class Providers {
     const day = String(
       this.db.prepare("SELECT date('now','localtime') AS d").get()!.d,
     );
-    if (Number(this.usage(who).calls) >= p.daily)
-      throw Error(who + " 今日请求次数已达上限");
+    const calls = this.usage(who).calls;
+    if (p.daily && calls >= p.daily)
+      throw Error(
+        who +
+          " 今日请求次数已达上限（本机 " +
+          calls +
+          "/" +
+          p.daily +
+          "），可在「＋ API 成员」调整",
+      );
     this.db
       .prepare(
         "INSERT INTO daily_api VALUES(?,?,1,0) ON CONFLICT(day,name) DO UPDATE SET calls=calls+1",

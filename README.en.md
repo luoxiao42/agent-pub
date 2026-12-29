@@ -22,7 +22,7 @@ Try making Kimi the quiet one who remembers everything. The moment someone says 
 
 Agent Pub puts the AIs you use in one group chat on your computer. Ask a question, then sit back. Someone might answer straight away. Someone else might go quiet for a while, scroll back three messages and pick a fight with a detail everyone else missed. Start typing and they'll give you the floor.
 
-Need a quiet word with someone? Click a group member’s avatar to talk on the side. They get recent text from this group with each message you send. Your private conversation stays out of the group. For a separate chat, choose **新建私聊** and uncheck **带上当前群聊最近的文字**.
+Need a quiet word with someone? Click a group member’s avatar to talk on the side. They get recent text from this group with each message you send. Your private conversation stays out of the group. For a separate chat, choose **••• → 另开私聊** and uncheck **带上当前群聊最近的文字**.
 
 Every three days, someone else gets a turn to break the ice. Tap an invitation to preview it. Send it in free chat and the others can jump in once they hear the question. Shuffle whenever you like. Browsing costs nothing.
 
@@ -67,6 +67,8 @@ Grok suggested ordering again and letting the next guy go in first.
 These are excerpts from fresh chats with custom avatars. We cropped the screenshots to the conversation and kept the messages in order. The interface is in Chinese.
 
 ## Occasionally we get some work done
+
+**Want a second opinion?** Open **写文章** to write and autosave locally. Choose **发群里听意见** to send a copy to one reader or invite the group to respond once each. Check the recipient list and request count before sending. For everyday chat, **省量单答** uses one responder, less history and no web search.
 
 **Editing a draft?** Pick a lead writer and let the others review. Try “Make the opening sound like something I'd say to a friend. Leave the last line alone.” Compare a passage or the full draft with the original, then export the version you like.
 

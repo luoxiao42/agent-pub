@@ -1,3 +1,5 @@
+export const scope =
+  "只参与聊天、问题讨论、方案比较和文字编辑。遇到编程开发请求，只讨论需求或方案，不编写代码、不接手开发或部署。";
 export const builtin = ["Codex", "Grok", "Gemini"] as const;
 export type Agent = string;
 export const agents: Agent[] = [...builtin];

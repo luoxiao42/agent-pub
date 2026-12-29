@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseProvider, Providers } from "../src/api.ts";
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, statSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -83,7 +83,8 @@ test("saved credentials stay private, compatible request, token use, redacted er
       !e.message.includes(p.key),
   );
   await assert.rejects(run("cap"), /上限/);
-  reloaded.items.get("Kimi")!.daily = 4;
+  reloaded.setDaily("Kimi", 4);
+  assert.equal(new Providers(dir, db).publicInfo().Kimi.daily, 4);
   const partial = await run("partial");
   assert.equal(partial.truncated, true);
   assert.equal(partial.text, "OK");
@@ -98,4 +99,33 @@ test("saved credentials stay private, compatible request, token use, redacted er
     /截断/,
   );
   assert.equal(reloaded.publicInfo().Kimi.tokens, 369);
+});
+test("environment DeepSeek daily cap can be changed persistently without writing the key or resetting usage", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pub-api-"));
+  const db = new DatabaseSync(":memory:");
+  const old = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = "mock-key";
+  t.after(() => {
+    if (old === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = old;
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const api = new Providers(dir, db);
+  db.exec(
+    "INSERT INTO daily_api VALUES(date('now','localtime'),'DeepSeek',30,120)",
+  );
+  await assert.rejects(
+    api.run("DeepSeek", "test", undefined, new AbortController().signal),
+    /本机 30\/30/,
+  );
+  for (const bad of [-1, 1.5, NaN, 1001])
+    assert.throws(() => api.setDaily("DeepSeek", bad));
+  api.setDaily("DeepSeek", 0);
+  const fresh = new Providers(dir, db);
+  assert.equal(fresh.publicInfo().DeepSeek.daily, 0);
+  assert.equal(fresh.publicInfo().DeepSeek.calls, 30);
+  assert.equal(fresh.publicInfo().DeepSeek.tokens, 120);
+  assert.equal(existsSync(fresh.file), false);
+  assert.doesNotMatch(JSON.stringify(fresh.publicInfo()), /mock-key/);
 });

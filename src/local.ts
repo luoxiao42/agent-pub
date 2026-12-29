@@ -341,7 +341,7 @@ export function execute(
       {
         protocolVersion: "2025-06-18",
         capabilities: {},
-        clientInfo: { name: "agent-pub", version: "1.7.0" },
+        clientInfo: { name: "agent-pub", version: "1.8.0" },
       },
       1,
     );

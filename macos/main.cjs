@@ -292,7 +292,42 @@ else {
   app.on("second-instance", show);
   app.on("activate", show);
   app.on("window-all-closed", () => {});
+  let flushing = false;
   app.on("before-quit", (e) => {
+    // Finish debounced document writes before closing the local server.
+    if (!quitting && child && ready && win && !win.isDestroyed()) {
+      e.preventDefault();
+      if (flushing) return;
+      flushing = true;
+      const wc = win.webContents;
+      const timeout = new Promise((resolve) =>
+        setTimeout(() => resolve(false), 4000).unref(),
+      );
+      Promise.race([
+        timeout,
+        wc
+          .executeJavaScript(
+            "typeof writing === 'undefined' || writing.flushAll()",
+          )
+          .catch(() => false),
+      ]).then((saved) => {
+        flushing = false;
+        if (
+          !saved &&
+          dialog.showMessageBoxSync({
+            message: "文稿未能确认保存，仍要退出吗？",
+            buttons: ["返回检查", "放弃未保存的修改并退出"],
+            cancelId: 0,
+            defaultId: 0,
+          }) !== 1
+        )
+          return show();
+        quitting = true;
+        if (!saved && win && !win.isDestroyed()) win.destroy();
+        app.quit();
+      });
+      return;
+    }
     quitting = true;
     if (!child) return;
     e.preventDefault();

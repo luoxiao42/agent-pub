@@ -71,6 +71,7 @@ const expected = new Set([
   "windows/install.ps1",
   "docs/windows.md",
   "web/review.js",
+  "web/writing.js",
   "web/app.js",
   "web/style.css",
 ]);

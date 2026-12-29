@@ -73,6 +73,14 @@ function readLine(text, line) {
   p.dataset.line = "L" + line;
   return p;
 }
+function selectedText(w) {
+  const orig = w.source.split("\n"),
+    rejected = reviewDraft(w).rejected;
+  return docVersion(w)
+    .split("\n")
+    .map((s, i) => (rejected.has(i + 1) ? orig[i] : s))
+    .join("\n");
+}
 function reviewDiff(w) {
   const paper = $("#paper"),
     actions = $("#docActions"),
@@ -86,8 +94,7 @@ function reviewDiff(w) {
     for (const e of v.edits) explain.set(e.line, e.why);
   const changed = lines.flatMap((s, i) => (s === orig[i] ? [] : [i + 1]));
   const keep = () => changed.filter((n) => !rejected.has(n));
-  const preview = () =>
-    lines.map((s, i) => (rejected.has(i + 1) ? orig[i] : s)).join("\n");
+  const preview = () => selectedText(w);
   const busy = working(current());
   tools.hidden = false;
   for (const [key, name] of [

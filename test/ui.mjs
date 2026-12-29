@@ -177,6 +177,16 @@ test(
       }),
     );
     await page.waitForFunction(() => current().members.includes("LocalA"));
+    await page.click("#api");
+    await page.getByLabel("LocalA 每日上限").fill("100");
+    await page
+      .locator(".account")
+      .filter({ hasText: "LocalA" })
+      .getByText("保存上限")
+      .click();
+    await page.waitForFunction(() => snapshot.api.LocalA.daily === 100);
+    assert.equal(await page.evaluate(() => snapshot.api.LocalB.daily), 30);
+    await page.click("#providers .close");
     const original = await page.evaluate(() => current().id);
     await page.click("#new");
     await page.waitForFunction((old) => current().id !== old, original);
@@ -421,8 +431,8 @@ test(
     await page.selectOption("#budget", "0");
     await page.click("#send");
     await page.waitForSelector(".excerpt");
-    page.once("dialog", (d) => d.accept());
     await page.getByText("记住", { exact: true }).last().click();
+    await page.click("#rememberHere");
     await page.getByText("群设置已保存").waitFor();
     await page.click("#preferences");
     await page.click("#settings");
@@ -822,6 +832,7 @@ test(
     await page.waitForSelector("#ideas");
     await page.fill("form textarea", "群聊草稿");
     const original = await page.evaluate(() => id);
+    await page.click("#more");
     await page.click("#direct");
     await page.click('#directList [data-who="Grok"]');
     const side = await privateFrame(page);
@@ -1075,6 +1086,7 @@ test("adding an API from private chat leaves the recipient alone and removal ret
   await add();
   assert.ok(await side.isHidden("#panel"));
   assert.deepEqual(await side.evaluate(() => current().members), ["Grok"]);
+  await page.click("#more");
   await page.click("#direct");
   await page.click('[data-who="LocalTest"]');
   await side.waitForFunction(() => current()?.direct === "LocalTest");
@@ -1196,6 +1208,7 @@ test(
       /secret-mango|group-lime|group-orange/,
     );
     await side.click("#closeDirect");
+    await page.click("#more");
     await page.click("#direct");
     await page.uncheck("#linkGroup");
     await page.click('#directList [data-who="Codex"]');
@@ -1282,4 +1295,81 @@ test("my messages align right and navigation crosses history pages without losin
   await page.click("#new");
   await page.waitForSelector("#ideas");
   assert.ok(await page.isHidden("#jumpMine"));
+});
+test("author draft survives reload, snapshots reach only selected readers, reminders require a click", async (t) => {
+  const { url, prompts } = await mockChatServer(t);
+  const b = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => b.close());
+  const page = await b.newPage({ viewport: { width: 1300, height: 820 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", async (d) => {
+    errors.push(d.message());
+    await d.dismiss();
+  });
+  await page.goto(url);
+  await page.waitForSelector("#ideas");
+  await page.getByText("稍后设置").click();
+  const target = await page.evaluate(() => id);
+  await page.click("#new");
+  await page.waitForFunction((t) => current()?.id !== t, target);
+  await page.click("#write");
+  const text = "# 海边\n\n亲笔稿 @Grok\n" + "海浪".repeat(1800) + "END";
+  await page.fill("#articleText", text);
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(() => current().manuscript?.revision === 1);
+  assert.equal(await page.evaluate(() => current().posts.length), 0);
+  await page.reload();
+  await page.waitForSelector("#ideas");
+  await page.click("#write");
+  assert.equal(await page.inputValue("#articleText"), text);
+  await page.fill("#articleText", text + "新结尾");
+  await page.waitForFunction(() => current().manuscript?.revision === 2);
+  const stale = await page.evaluate(async () => {
+    try {
+      await act("manuscript", { text: "stale", revision: 1 });
+    } catch (e) {
+      return e.message;
+    }
+  });
+  assert.match(stale, /另一窗口/);
+  await page.click("#shareArticle");
+  await page.selectOption("#articleGroup", target);
+  await page.selectOption("#articleReader", "Codex");
+  await page.click("#sendArticle");
+  await page.getByText("first reply", { exact: true }).waitFor();
+  assert.equal(prompts().length, 1);
+  assert.ok(prompts()[0].includes("END新结尾"));
+  await page.click(".articleLink");
+  assert.equal(
+    await page.locator(".articlePreview .text").textContent(),
+    text + "新结尾",
+  );
+  await page.locator(".messageTools").last().getByText("记住").click();
+  await page.fill("#rememberText", "别替我改开头");
+  await page.click("#toNotebook");
+  await page.fill("#memoList input", "引言，开头、INTRO");
+  await page.click("#saveMemos");
+  await page.waitForFunction(() => snapshot.notebook.notes.length === 1);
+  await page.reload();
+  await page.waitForSelector(".articleLink");
+  await page.selectOption("#budget", "light");
+  await page.fill("form textarea", "@Codex 开头");
+  await page.waitForSelector("#recall button");
+  await page.click("#send");
+  await page.waitForFunction(() => current().posts.length === 4);
+  assert.equal(prompts().length, 2);
+  assert.doesNotMatch(prompts()[1], /亲笔稿|新结尾|别替我改开头/);
+  assert.equal(await page.inputValue("#budget"), "light");
+  await page.fill("form textarea", "ｉｎｔｒｏ再看看");
+  await page.click("#recall button");
+  assert.match(await page.inputValue("form textarea"), /别替我改开头/);
+  assert.equal(prompts().length, 2);
+  await page.click("#preferences");
+  await page.click("#notebook");
+  await page.getByText("移除", { exact: true }).first().click();
+  await page.click("#saveMemos");
+  await page.waitForFunction(() => snapshot.notebook.notes.length === 0);
+  assert.deepEqual(errors, []);
 });
