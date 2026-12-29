@@ -1296,6 +1296,57 @@ test("my messages align right and navigation crosses history pages without losin
   await page.waitForSelector("#ideas");
   assert.ok(await page.isHidden("#jumpMine"));
 });
+test("briefs open on content, keep private drafts separate and leave actions in view", async (t) => {
+  const { url } = await mockChatServer(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1230, height: 760 },
+  });
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  await page.getByText("稍后设置").click();
+  await page.fill("form textarea", "还没发的草稿");
+  for (const mode of ["round", "solutions", "edit"]) {
+    await page.click("#" + mode);
+    const field = mode === "edit" ? "source" : "goal";
+    assert.equal(await page.evaluate(() => document.activeElement.id), field);
+    assert.equal(await page.inputValue("#goal"), "");
+    assert.ok(await page.isDisabled("#runWork"));
+    assert.ok((await page.locator("#" + field).boundingBox()).height > 250);
+    assert.equal(await page.isChecked("#researchWeb"), mode === "solutions");
+    assert.ok(await page.isHidden(".seat > input"));
+    await page.click("#assignRoles");
+    assert.ok(await page.isVisible(".seat > input"));
+    if (mode !== "edit") {
+      await page.click("#useInput");
+      assert.equal(await page.inputValue("#goal"), "还没发的草稿");
+      await page.fill("#goal", "长".repeat(2001));
+      assert.ok(await page.isDisabled("#runWork"));
+      await page.click("#moveMaterial");
+      assert.equal(await page.inputValue("#source"), "长".repeat(2001));
+      assert.equal(await page.inputValue("#goal"), "");
+      assert.ok(await page.isEnabled("#runWork"));
+    }
+    await page.fill("#source", "稿".repeat(30001));
+    assert.ok(await page.isDisabled("#runWork"));
+    await page.fill("#source", "只给正文");
+    assert.ok(await page.isEnabled("#runWork"));
+    await page.setViewportSize({ width: 760, height: 540 });
+    assert.ok(
+      await page.evaluate(() => {
+        const box = document.querySelector("#runWork").getBoundingClientRect();
+        return (
+          box.bottom <= innerHeight && box.right <= innerWidth && box.top >= 0
+        );
+      }),
+    );
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1230, height: 760 });
+  }
+  assert.equal(await page.inputValue("form textarea"), "还没发的草稿");
+});
+
 test("author draft survives reload, snapshots reach only selected readers, reminders require a click", async (t) => {
   const { url, prompts } = await mockChatServer(t);
   const b = await chromium.launch({ executablePath: process.env.CHROME });
@@ -1316,7 +1367,16 @@ test("author draft survives reload, snapshots reach only selected readers, remin
   await page.waitForFunction((t) => current()?.id !== t, target);
   await page.click("#write");
   const text = "# 海边\n\n亲笔稿 @Grok\n" + "海浪".repeat(1800) + "END";
+  assert.ok((await page.locator("#articleText").boundingBox()).width > 850);
   await page.fill("#articleText", text);
+  await page.click("#toggleWriter");
+  assert.ok((await page.locator("#articleText").boundingBox()).width < 600);
+  await page.click("#toggleWriter");
+  assert.equal(await page.inputValue("#articleText"), text);
+  await page.click("#reviewArticle");
+  assert.equal(await page.inputValue("#source"), text);
+  assert.equal(await page.inputValue("#goal"), "");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Control+s");
   await page.waitForFunction(() => current().manuscript?.revision === 1);
   assert.equal(await page.evaluate(() => current().posts.length), 0);
@@ -1324,7 +1384,19 @@ test("author draft survives reload, snapshots reach only selected readers, remin
   await page.waitForSelector("#ideas");
   await page.click("#write");
   assert.equal(await page.inputValue("#articleText"), text);
-  await page.fill("#articleText", text + "新结尾");
+  await page.click("#toggleWriter");
+  // Start the round in the same tick as the edit, before autosave can run.
+  await page.evaluate((updated) => {
+    const article = document.querySelector("#articleText");
+    article.value = updated;
+    article.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector("#round").click();
+  }, text + "新结尾");
+  assert.equal(await page.inputValue("#source"), "");
+  await page.click("#useManuscript");
+  assert.equal(await page.inputValue("#source"), text + "新结尾");
+  await page.keyboard.press("Escape");
+  await page.click("#toggleWriter");
   await page.waitForFunction(() => current().manuscript?.revision === 2);
   const stale = await page.evaluate(async () => {
     try {

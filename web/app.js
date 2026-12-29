@@ -914,7 +914,7 @@ function statusBar() {
     r.work?.mode === "edit" &&
     r.work.status === "stopped"
   )
-    state.append(btn("重新改稿", () => openBrief("edit", true)));
+    state.append(btn("重新改稿", () => openBrief("edit", { restart: true })));
 }
 setInterval(() => {
   if (["wait", "busy"].includes(current()?.phase)) statusBar();
@@ -2082,34 +2082,88 @@ const docVersion = (w, n = w.versions.length) => {
     for (const e of v.edits) lines[e.line - 1] = e.text;
   return lines.join("\n");
 };
-function openBrief(mode, restart = false) {
+const briefs = {
+  round: {
+    title: "圆桌讨论",
+    intro: "大家先各自回答，再互相讨论。主持人会把共识和分歧整理成纪要。",
+    question: "想聊什么？",
+    example: "比如，AI 帮我们省下了这么多时间，为什么下班反而更晚了？",
+    action: "开始讨论",
+    fallback: "围绕参考材料里的核心问题展开讨论，说明各自的判断和理由。",
+    roles: ["核心论点与依据", "反例与隐含假设", "可行性与影响", "普通读者视角"],
+  },
+  solutions: {
+    title: "找方案",
+    intro: "大家分别找办法，比较成本和风险，最后给出建议和第一步。",
+    question: "想解决什么问题？",
+    example:
+      "比如，两个人想做一个离线记账工具，手机和电脑怎么同步最省心？预算每月 50 元。",
+    action: "开始找方案",
+    fallback: "针对参考材料里的问题提出可行方案，比较成本、风险和实施步骤。",
+    roles: [
+      "寻找不同路径，比较成本和收益",
+      "挑战假设，找出失败条件",
+      "用最小试验验证可行性",
+      "从使用者角度比较体验和代价",
+    ],
+  },
+  edit: {
+    title: "协作改稿",
+    intro: "大家先审稿，主编再合稿。你可以逐处对比、决定采纳哪些修改。",
+    question: "想怎么改？（选填）",
+    example:
+      "比如，开头写得像聊天，结尾一字不动。留空就保留原意和语气，理顺表达。",
+    action: "开始改稿",
+    fallback: "保留作者的立场和语气，理顺表达和段落衔接。不添加事实或经历。",
+    roles: [
+      "整体取舍和文风",
+      "逻辑漏洞与反例",
+      "叙事节奏与结构",
+      "普通读者体验",
+    ],
+  },
+};
+function openBrief(
+  mode,
+  { restart = false, carry = false, manuscript = "" } = {},
+) {
   // A jury is a single-reader snapshot. Start new group tasks at its source.
   const parent = current()?.work?.blind?.parent;
   if (parent && rooms.some((r) => r.id === parent)) select(parent);
 
   const r = current(),
     w = r.work,
-    edit = mode === "edit";
+    edit = mode === "edit",
+    solutions = mode === "solutions",
+    config = briefs[mode];
   workMode = mode;
-  $("#searchBox").hidden = true;
-  $("#researchBox").hidden = edit;
-  $("#researchWeb").checked = false;
+  $("#brief").classList.toggle("editing", edit);
+  $("#kind").textContent = config.title;
+  $("#briefIntro").textContent = config.intro;
+  $("#runWork").textContent = config.action;
+  $("#goalLabel").textContent = config.question;
+  $("#goal").placeholder = config.example;
+  $("#goal").value = restart ? w.goal : "";
+  // Keep keyboard focus order aligned with the first field in each mode.
+  $("#briefBody").prepend(edit ? $("#sourceBlock") : $("#questionBlock"));
+  $("#passes").value = restart ? String(w.rounds) : "2";
   $("#ownDraft").hidden = !edit || r.archived;
-  $("#kind").textContent = edit ? "协作改稿" : "圆桌讨论";
-
-  $("#goal").value =
-    input.value.trim().slice(0, 2000) ||
-    (edit
-      ? "保留作者的立场和语气，修补论证断点，改善开头和段落衔接。不添加事实或经历。"
-      : "");
-  if (restart) {
-    $("#goal").value = w.goal;
-    $("#passes").value = String(w.rounds);
-  }
-  $("#goal").placeholder = "这次希望讨论什么？希望得到什么判断？";
-  $("#source").value = w ? docVersion(w) : "";
+  $("#researchBox").hidden = edit;
+  $("#researchWeb").checked = solutions;
+  $("#searchBox").hidden = !solutions || !snapshot.canSearch;
+  $("#searchBox").open = false;
+  $("#searchBox").dataset.token = String(Date.now());
+  $("#keywords").value = "";
+  $("#lookupNote").textContent = "另用配置的搜索服务补充最多六条摘要。";
+  $("#source").value =
+    manuscript || ((restart || carry) && w ? docVersion(w) : "");
   $("#sourceFile").value = "";
-  $("#sourceLabel").textContent = edit ? "原稿" : "参考材料（可选）";
+  $("#sourceLabel").textContent = edit ? "原稿" : "参考材料";
+  $("#source").placeholder = edit
+    ? "把稿子粘贴到这里，也可以拖入 TXT 或 Markdown 文件。"
+    : "粘贴文章、笔记或其他资料，也可以直接拖入文件。";
+  showSource(edit);
+  showRoles(false);
   const summary = w?.results.find((x) => x.stage === "圆桌纪要")?.text;
   $("#background").value = (
     summary ||
@@ -2118,15 +2172,14 @@ function openBrief(mode, restart = false) {
       .map((p) => (p.name || p.who) + " · " + p.text)
       .join("\n")
   ).slice(-8000);
-  $("#include").checked = !!summary;
+  $("#include").checked = carry && !!summary;
   $("#include").disabled = !$("#background").value;
-  $("#background").hidden = !summary;
+
   if (restart) {
     const previous = [w.context, ...w.instructions].filter(Boolean).join("\n");
     $("#background").value = previous;
     $("#include").disabled = !previous;
     $("#include").checked = !!previous;
-    $("#background").hidden = !previous;
   }
   $("#leaderLabel").textContent = edit ? "主编" : "主持人";
   $("#passes").hidden = !edit;
@@ -2134,9 +2187,6 @@ function openBrief(mode, restart = false) {
   $("#seats").replaceChildren();
   for (const [i, who] of r.members.entries()) {
     const alias = r.profiles[who].alias;
-    const roles = edit
-      ? ["整体取舍和文风", "逻辑漏洞与反例", "叙事节奏与结构", "普通读者体验"]
-      : ["核心论点与依据", "反例与隐含假设", "可行性与影响", "普通读者视角"];
     const row = el("div", "", "seat"),
       check = el("input", ""),
       label = el("label", ""),
@@ -2158,7 +2208,11 @@ function openBrief(mode, restart = false) {
             "，请在「＋ API 成员」调额）"
           : ""),
     );
-    role.value = old?.role || roles[i] || "独立补充";
+    role.value =
+      old?.role ||
+      (solutions && snapshot.research[who]) ||
+      config.roles[i] ||
+      (solutions ? "补充替代方案" : "独立补充");
     role.setAttribute("aria-label", alias + " 分工");
     role.maxLength = 100;
     row.dataset.who = who;
@@ -2170,7 +2224,14 @@ function openBrief(mode, restart = false) {
     $("#leader").value = w.lead;
   document.body.classList.remove("open");
   $("#brief").showModal();
-  $("#brief").scrollTop = 0;
+  $(".briefGrid").scrollTop =
+    $(".briefOptions").scrollTop =
+    $("#briefBody").scrollTop =
+      0;
+  const primary = edit ? $("#source") : $("#goal");
+  primary.focus({ preventScroll: true });
+  primary.setSelectionRange(0, 0);
+  primary.scrollTop = 0;
 }
 function selectedSeats() {
   return [...document.querySelectorAll(".seat")]
@@ -2197,40 +2258,85 @@ function estimate() {
   const available = team.filter((s) => snapshot.research[s.who]);
   $("#researchWeb").disabled = !available.length;
   $("#researchNote").textContent = !available.length
-    ? "所选成员暂不支持原生检索。"
+    ? "所选成员暂不支持联网检索。"
     : $("#researchWeb").checked
-      ? "首轮检索，讨论时按需补查。关键词可能来自所附材料，私密文稿请关闭。服务商可能计费。" +
-        (available.length < n ? " 未支持的成员只参与讨论。" : "")
-      : "只用现有材料。";
-  const size = $("#source").value.length;
-  $("#sourceCount").textContent = size.toLocaleString() + " / 30,000 字符";
+      ? "搜索词可能来自材料，含隐私时请关闭。" +
+        (available.length < n ? " 部分成员仅参与讨论。" : "")
+      : "仅使用现有资料。";
+  const size = $("#source").value.length,
+    question = $("#goal").value.trim();
+  if (size && $("#source").hidden) showSource(true);
+  $("#useManuscript").hidden = !!size || !writing.manuscript();
+  $("#sourceCount").textContent = size.toLocaleString() + " / 30,000";
+  $("#moveMaterial").hidden =
+    edit ||
+    question.length <= 2000 ||
+    $("#goal").value.length + size + (size ? 2 : 0) > 30000;
+  $("#goalCount").textContent = question.length.toLocaleString() + " / 2,000";
+  $("#useInput").hidden = edit || !input.value.trim() || !!$("#goal").value;
+  $("#priorDiscussion").hidden = $("#include").disabled;
   $("#background").hidden = !$("#include").checked;
+  const calls = edit
+    ? Math.max(0, n - 1 + n * Number($("#passes").value))
+    : n * 2 + 1;
+  const search = !edit && available.length && $("#researchWeb").checked;
   $("#estimate").textContent =
-    (edit
-      ? "独立审稿 → 主编合稿 → 交叉验收"
-      : "独立思考 → 交叉讨论 → 圆桌纪要") +
-    " · " +
     n +
-    " 人 · 预计最多 " +
-    (edit ? n - 1 + n * Number($("#passes").value) : n * 2 + 1) +
-    " 次调用";
+    " 人参与 · 预计最多 " +
+    calls +
+    " 次调用" +
+    (search ? " · 允许联网" : "");
   const issue =
     n < 2 || n > 6
       ? "请选择 2–6 位成员"
-      : !$("#goal").value.trim()
-        ? "请填写目标"
-        : edit && !$("#source").value.trim()
-          ? "请导入或粘贴原稿"
-          : size > 30000
-            ? "材料超过 30,000 字符"
-            : $("#include").checked && $("#background").value.length > 8000
-              ? "前序讨论和补充要求超过 8,000 字符，请精简"
-              : team.some((s) => !s.role)
-                ? "请填写分工"
-                : "";
-  $("#runWork").disabled = !!issue;
-  $("#runWork").textContent = issue || (edit ? "开始协作" : "开始圆桌");
+      : question.length > 2000
+        ? edit
+          ? "改稿要求限 2,000 字符"
+          : "问题限 2,000 字符，长文可放进参考材料"
+        : size > 30000
+          ? "材料超过 30,000 字符"
+          : $("#include").checked && $("#background").value.length > 8000
+            ? "前序讨论超过 8,000 字符，请精简"
+            : team.some((s) => !s.role)
+              ? "请补全成员分工"
+              : "";
+  $("#briefIssue").textContent = issue;
+  $("#estimate").hidden = !!issue;
+  $("#runWork").disabled =
+    !!issue || (!$("#source").value.trim() && (edit || !question));
 }
+function showSource(visible) {
+  $("#source").hidden =
+    $("#sourceLabel").hidden =
+    $("#sourceCount").hidden =
+      !visible;
+  $("#addSource").hidden = visible;
+  $("#addSource").setAttribute("aria-expanded", String(visible));
+}
+$("#addSource").onclick = () => {
+  showSource(true);
+  $("#source").focus();
+};
+$("#moveMaterial").onclick = () => {
+  $("#source").value = [$("#goal").value, $("#source").value]
+    .filter(Boolean)
+    .join("\n\n");
+  $("#goal").value = "";
+  estimate();
+  $("#goal").focus();
+};
+$("#useInput").onclick = () => {
+  $("#goal").value = input.value.trim();
+  estimate();
+  $("#goal").focus();
+};
+function showRoles(visible) {
+  $("#seats").classList.toggle("roles", visible);
+  $("#assignRoles").setAttribute("aria-expanded", String(visible));
+  $("#assignRoles").textContent = visible ? "收起分工" : "调整分工";
+}
+$("#assignRoles").onclick = () =>
+  showRoles(!$("#seats").classList.contains("roles"));
 $("#lookup").onclick = async () => {
   const q = $("#keywords").value.trim();
   if (!q) return $("#keywords").focus();
@@ -2263,48 +2369,14 @@ $("#lookup").onclick = async () => {
     $("#lookup").disabled = false;
   }
 };
-$("#solutions").onclick = () => {
-  openBrief("round");
-  workMode = "solutions";
-  $("#researchWeb").checked = true;
-  $("#searchBox").hidden = !snapshot.canSearch;
-  $("#searchBox").open = false;
-  $("#searchBox").dataset.token = String(Date.now());
-  $("#keywords").value = "";
-  $("#lookup").textContent = "搜索并附上";
-  $("#lookupNote").textContent = "另用配置的搜索服务补充最多六条摘要。";
-  $("#kind").textContent = "找方案 · 圆桌";
-  $("#goal").placeholder = "想解决什么问题？有哪些时间、预算或人手限制？";
-  $("#sourceLabel").textContent = "补充材料（可选）";
-  if (current().work) {
-    $("#source").value = "";
-  }
-  $("#include").checked = false;
-  const roles = [
-    "寻找不同路径，比较成本和收益",
-    "挑战假设，找出失败条件",
-    "用最小试验验证可行性",
-    "从使用者角度比较体验和代价",
-  ];
-  document
-    .querySelectorAll(".seat")
-    .forEach(
-      (row, i) =>
-        (row.lastChild.value =
-          snapshot.research[row.dataset.who] || roles[i] || "补充替代方案"),
-    );
-  estimate();
-};
+$("#solutions").onclick = () => openBrief("solutions");
 $("#round").onclick = () => openBrief("round");
-$("#edit").onclick = () => {
-  const personal = !$("#writer").hidden
-    ? $("#articleText").value
-    : !current().work && current().manuscript?.text;
-  openBrief("edit");
-  if (personal) {
-    $("#source").value = personal;
-    estimate();
-  }
+$("#edit").onclick = () => openBrief("edit");
+$("#loadFile").onclick = () => $("#sourceFile").click();
+$("#useManuscript").onclick = () => {
+  $("#source").value = writing.manuscript() || "";
+  estimate();
+  $("#source").focus();
 };
 $("#ownDraft").onclick = () => {
   const text = $("#source").value;
@@ -2689,12 +2761,25 @@ document.addEventListener("drop", (e) => {
   if (!$("#writer").hidden && !$("#brief").open) return writing.load(files[0]);
   importText(files[0], true);
 });
-$("#sourceFile").onchange = (e) => importText(e.target.files[0]);
+$("#sourceFile").onchange = (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  return importText(file);
+};
 async function importText(file, dropped = false) {
   if (!file) return;
   if (file.size > 125000)
     return alert("文件太大，请使用不超过 30,000 字符的文本");
+  const room = id,
+    token = $("#searchBox").dataset.token,
+    wasOpen = $("#brief").open;
   const text = await file.text();
+  if (
+    id !== room ||
+    token !== $("#searchBox").dataset.token ||
+    wasOpen !== $("#brief").open
+  )
+    return;
   if (text.includes("\u0000") || text.includes("\ufffd"))
     return alert("请使用 UTF-8 文本");
   if (text.length > 30000) return alert("请使用不超过 30,000 字符的文本");
@@ -2712,7 +2797,14 @@ $("#runWork").onclick = async () => {
     const next = await act("work", {
       work: {
         mode: workMode === "solutions" ? "round" : workMode,
-        goal,
+        goal: goal || briefs[workMode].fallback,
+        ...(!goal && workMode !== "edit"
+          ? {
+              title: Array.from(source.trim().split(/\r?\n/)[0])
+                .slice(0, 36)
+                .join(""),
+            }
+          : {}),
         solutions: workMode === "solutions",
         web:
           !$("#researchBox").hidden &&
@@ -2728,7 +2820,7 @@ $("#runWork").onclick = async () => {
     $("#brief").close();
     select(next);
   } finally {
-    $("#runWork").disabled = false;
+    if ($("#brief").open) estimate();
   }
 };
 $("#wideDesk").onclick = () => {
@@ -3130,7 +3222,7 @@ function showDocument() {
     if (n !== "handoff" && n !== "sources" && !diffs)
       actions.append(
         btn(w.mode === "round" ? "带入协作改稿" : "在此基础上再改", () => {
-          openBrief("edit");
+          openBrief("edit", { carry: true });
           if (!isNaN(Number(n)) || n === "final") $("#source").value = text;
           else if (n === "summary" && w.solutions) $("#source").value = text;
           estimate();

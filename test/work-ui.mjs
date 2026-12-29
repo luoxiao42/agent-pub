@@ -111,7 +111,11 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     assert.equal(await page.locator("#workTitle").count(), 0);
     await page.fill("#goal", "哪一段有问题？");
     const original = "原文 <b>测试</b>\n\n原结尾";
-    await page.setInputFiles("#sourceFile", {
+    const picker = page.waitForEvent("filechooser");
+    await page.click("#loadFile");
+    await (
+      await picker
+    ).setFiles({
       name: "大文章.md",
       mimeType: "text/markdown",
       buffer: Buffer.from(original),
@@ -125,8 +129,11 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await page.getByText("带入协作改稿", { exact: true }).click();
     assert.equal(await page.inputValue("#source"), original);
     assert.equal(await page.isChecked("#include"), true);
+    assert.equal(await page.inputValue("#goal"), "");
     await page.selectOption("#passes", "1");
     await page.click("#runWork");
+    await page.waitForFunction(() => current()?.work?.mode === "edit");
+    assert.match(await page.evaluate(() => current().work.goal), /保留作者/);
     await page.click("#addRequest");
     assert.ok(await page.locator("footer form").isHidden());
     await page.click("#cancelRequest");

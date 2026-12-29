@@ -129,6 +129,11 @@ function initWriting() {
     closePrivate();
     document.body.classList.remove("open");
     opened = f;
+    if (panel.hidden) {
+      $("#desk").classList.remove("writingSide", "wide");
+      $("#wideDesk").textContent = "展开";
+      $("#toggleWriter").textContent = "边聊边写";
+    }
     $("#desk").hidden = panel.hidden = false;
     body.value = text ?? f.text;
     if (text !== undefined) changed();
@@ -147,6 +152,11 @@ function initWriting() {
     )
       $("#editDoc").click();
     else open();
+  };
+  $("#toggleWriter").onclick = () => {
+    const side = $("#desk").classList.toggle("writingSide");
+    $("#toggleWriter").textContent = side ? "专心写" : "边聊边写";
+    body.focus();
   };
   $("#saveArticle").onclick = () => flush(opened);
   $("#closeWriter").onclick = async () => {
@@ -173,12 +183,7 @@ function initWriting() {
   $("#reviewArticle").onclick = () => {
     if (body.value.length > 30000)
       return alert("协作改稿最多 30,000 字符，可以直接发群讨论。");
-    const text = body.value;
-    openBrief("edit");
-    $("#source").value = text;
-    $("#include").checked = false;
-    $("#background").hidden = true;
-    estimate();
+    openBrief("edit", { manuscript: body.value });
   };
   const sheet = $("#shareSheet"),
     group = $("#articleGroup"),
@@ -250,7 +255,11 @@ function initWriting() {
       });
       sheet.close();
       if (id !== target.id) select(target.id);
-      else if (innerWidth < 980) close();
+      else if (
+        !$("#desk").classList.contains("writingSide") ||
+        innerWidth < 980
+      )
+        close();
     } finally {
       send.disabled = false;
     }
@@ -388,5 +397,20 @@ function initWriting() {
     );
     return ![...files.keys()].some(dirty);
   }
-  return { open, close, sync, dirty, load, remember, recall, flushAll };
+  // A side-by-side editor can be ahead of both autosave and the server snapshot.
+  function manuscript() {
+    if (opened?.id === id) return body.value;
+    return dirty(id) ? files.get(id).text : current()?.manuscript?.text;
+  }
+  return {
+    open,
+    close,
+    sync,
+    dirty,
+    load,
+    remember,
+    recall,
+    flushAll,
+    manuscript,
+  };
 }

@@ -186,7 +186,8 @@
             hidden
           />
           <button id="downloadArticle">下载</button>
-          <button id="closeWriter">收起 →</button>
+          <button id="toggleWriter">边聊边写</button
+          ><button id="closeWriter">收起 →</button>
         </div>
         <small id="writingStatus" role="status"></small>
         <textarea
@@ -305,80 +306,107 @@
       </p>
       <button id="runBlind">开始盲评 · 2 次调用</button>
     </dialog>
-    <dialog id="brief">
-      <div class="deskLine">
-        <h3 id="kind"></h3>
-        <button class="close">关闭</button>
-      </div>
-      <label
-        >目标与不能改的地方<textarea
-          id="goal"
-          maxlength="2000"
-          rows="3"
-        ></textarea>
-      </label>
-      <div class="deskLine">
-        <b id="sourceLabel"></b
-        ><label id="loadFile"
-          >导入 TXT / MD<input
-            id="sourceFile"
-            type="file"
-            accept=".txt,.md,.markdown"
-            hidden
-        /></label>
-      </div>
-      <div id="researchBox" hidden>
-        <label
-          ><input type="checkbox" id="researchWeb" /> 成员自主联网检索</label
-        >
-        <small id="researchNote"></small>
-      </div>
-      <details id="searchBox" hidden>
-        <summary>补充资料 · 手动搜索</summary>
-        <div class="deskLine">
-          <input
-            type="search"
-            id="keywords"
-            maxlength="200"
-            placeholder="只发送这里的关键词"
-            aria-label="搜索关键词"
-          /><button id="lookup">搜索</button>
+    <dialog id="brief" aria-labelledby="kind">
+      <div class="briefHead">
+        <div>
+          <h3 id="kind"></h3>
+          <small id="briefIntro"></small>
         </div>
-        <small id="lookupNote" role="status"></small>
-      </details>
-      <textarea
-        id="source"
-        rows="5"
-        aria-label="参考原文"
-        placeholder="直接粘贴，或选取本地文件"
-      ></textarea>
-      <div class="deskLine">
+        <button class="close" aria-label="关闭">×</button>
+      </div>
+      <div class="briefGrid">
+        <div id="briefBody">
+          <div id="questionBlock">
+            <div class="briefRow">
+              <label id="goalLabel" for="goal"></label>
+              <button id="useInput">带入聊天框文字</button>
+              <button id="moveMaterial" hidden>移到参考材料</button
+              ><small id="goalCount"></small>
+            </div>
+            <textarea id="goal" rows="3"></textarea>
+          </div>
+          <div id="sourceBlock">
+            <div class="briefRow">
+              <button
+                id="addSource"
+                aria-controls="source"
+                aria-expanded="false"
+              >
+                ＋ 添加参考材料
+              </button>
+              <label id="sourceLabel" for="source"></label>
+              <small id="sourceCount"></small>
+              <button id="useManuscript">带入我的文稿</button>
+              <button id="loadFile">导入 TXT / MD</button>
+              <input
+                id="sourceFile"
+                type="file"
+                accept=".txt,.md,.markdown"
+                hidden
+              />
+            </div>
+            <textarea id="source" rows="5"></textarea>
+          </div>
+        </div>
+        <div class="briefOptions">
+          <div class="briefRow">
+            <b>参与成员</b
+            ><button
+              id="assignRoles"
+              aria-expanded="false"
+              aria-controls="seats"
+            >
+              调整分工
+            </button>
+          </div>
+          <div id="seats"></div>
+          <div class="briefRow">
+            <label id="leaderLabel" for="leader"></label
+            ><select id="leader"></select>
+          </div>
+          <select id="passes" aria-label="合稿上限">
+            <option value="1">只合稿 1 轮</option>
+            <option value="2" selected>有退修才改第 2 轮</option>
+          </select>
+          <div id="researchBox" hidden>
+            <label
+              ><input type="checkbox" id="researchWeb" />成员自主联网检索</label
+            >
+            <small id="researchNote"></small>
+          </div>
+          <details id="searchBox" hidden>
+            <summary>补充资料 · 手动搜索</summary>
+            <div class="deskLine">
+              <input
+                type="search"
+                id="keywords"
+                maxlength="200"
+                placeholder="只发送这里的关键词"
+                aria-label="搜索关键词"
+              /><button id="lookup">搜索并附上</button>
+            </div>
+            <small id="lookupNote" role="status"></small>
+          </details>
+          <div id="priorDiscussion">
+            <label><input type="checkbox" id="include" />带上前序讨论</label>
+            <textarea
+              id="background"
+              aria-label="前序讨论"
+              maxlength="8000"
+              rows="4"
+              hidden
+            ></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="briefActions">
+        <div>
+          <b id="estimate"></b><span id="briefIssue" role="status"></span>
+          <small>另开话题，材料会发给所选成员的服务商，可能计费。</small>
+        </div>
         <button id="ownDraft" type="button">自己编辑</button>
-        <small id="sourceCount"></small
-        ><label><input type="checkbox" id="include" /> 带上前序讨论</label>
+        <button id="runWork"></button>
       </div>
-      <textarea
-        id="background"
-        aria-label="前序讨论"
-        maxlength="8000"
-        rows="3"
-        hidden
-      ></textarea>
-      <div class="deskLine">
-        <label id="leaderLabel">负责人</label
-        ><select id="leader" aria-label="负责人"></select>
-        <select id="passes" aria-label="合稿上限">
-          <option value="1">合稿 1 轮</option>
-          <option value="2" selected>有退修才改第 2 轮</option>
-        </select>
-      </div>
-      <div id="seats"></div>
-      <p id="estimate"></p>
-      <small
-        >开始后会新建独立话题。完整材料将发送给勾选成员的服务商，API
-        可能计费。原文件保持不变。</small
-      >
-      <button id="runWork">开始</button>
     </dialog>
     <template>
       <div class="welcome">
