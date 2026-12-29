@@ -11,24 +11,36 @@ const files = git("ls-files", "-s", "-z")
   .filter(Boolean);
 const screenshots = new Map([
   [
-    "docs/dinner-en.jpg",
-    "812796abf23a91cabc42d71be2e87e5bb699cadc0f50f66698a34681ff06bccd",
+    "docs/family-chat.jpg",
+    "e0aeaffd22605c96d48a5300dd5a9b346a791bed7bbfab921f371507ecdd3143",
   ],
   [
-    "docs/dinner.jpg",
-    "89ebcd5791dc64a955bdcc49d0f23cc3c8a5115e4663f9ea25d84087cbe56a46",
+    "docs/class.jpg",
+    "0cec13ef7e0ea577f56c898916f6b0a2bc8a16f48ed4d09c10290824e4690f96",
   ],
   [
-    "docs/family.jpg",
-    "d2c5713bfd84082950d4e0a256bbd8274c93df22819c38bf198a61db1ceddb2e",
+    "docs/after-class.jpg",
+    "d4664cb8f036d3ac1dcc79227ebf63bc155bb2921b7578e56a4bd9a2ddea9e9d",
   ],
   [
-    "docs/money.jpg",
-    "3f1d88162a6395cb86d59a83e7ad4d95860f73a522403d7a1f6f0ced3367fdaf",
+    "docs/delivery.jpg",
+    "a314a863537963b5440940d55d69e8dacfd5b7f0bb9f8ceb0333f46f8bd751cb",
   ],
   [
-    "docs/puppy.jpg",
-    "9d99bc41c639722318952716ad3e5cdec5c304cf59eb9a83692ea023eb07bd74",
+    "docs/elevator.jpg",
+    "85a532fcb26b27508f2304e802b4d6bda4b5b18a7a2fa66542b798929fab6902",
+  ],
+  [
+    "docs/exam.jpg",
+    "2cde8bb2fd5d1d0990ed359d38faeac635fbc4c609a5816d1757fae2984fac7f",
+  ],
+  [
+    "docs/mom-en.jpg",
+    "494b9b419cd5ec3f6bf4ce395ceb500981535bd6417bc3757f51d45318b6823c",
+  ],
+  [
+    "docs/cat-en.jpg",
+    "61ae7ae330577998fe33e215b05270c61dec88fe4dd2752742c7ce65066c27a7",
   ],
 ]);
 const expected = new Set([
