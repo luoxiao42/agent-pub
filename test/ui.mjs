@@ -1099,3 +1099,79 @@ test(
     );
   },
 );
+
+test("my messages align right and navigation crosses history pages without losing drafts", async (t) => {
+  const { url } = await mockChatServer(t);
+  const b = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => b.close());
+  const page = await b.newPage({ viewport: { width: 1150, height: 735 } });
+  page.setDefaultTimeout(5000);
+  await page.goto(url);
+  await page.waitForSelector("#ideas");
+  assert.ok(await page.isHidden("#jumpMine"));
+  await page.click('#people [aria-label="和 Codex 私聊"]');
+  const side = await privateFrame(page);
+  await side.waitForFunction(() => current()?.direct === "Codex");
+  for (const view of [page, side]) {
+    await view.evaluate(() => {
+      current().posts = Array.from({ length: 250 }, (_, i) => ({
+        who: i === 0 || i === 100 ? "你" : "Codex",
+        text: "消息" + i,
+        time: Date.now(),
+      }));
+      signature = "";
+      firstPost = 150;
+      render();
+    });
+    await view.fill("form > textarea", "没发的草稿");
+    assert.equal(await view.locator(".msg").count(), 100);
+    await view.click("#jumpMine");
+    const geometry = await view.evaluate(() => {
+      const mine = document.querySelector(".mine .text"),
+        other = document.querySelector(".msg:not(.mine) .text");
+      const s = document.querySelector("section");
+      const a = mine.getBoundingClientRect(),
+        b = other.getBoundingClientRect(),
+        box = s.getBoundingClientRect();
+      return [
+        mine.textContent,
+        a.left > b.right,
+        a.top >= box.top && a.bottom <= box.bottom,
+        getComputedStyle(mine).backgroundColor !==
+          getComputedStyle(other).backgroundColor,
+        s.scrollWidth <= s.clientWidth,
+      ];
+    });
+    assert.deepEqual(geometry, ["消息100", true, true, true, true]);
+    await view.locator("form > textarea").press("Control+j");
+    assert.equal(
+      await view.locator(".mine .text").first().textContent(),
+      "消息0",
+    );
+    await view.evaluate(() => {
+      current().posts.push({
+        who: "Codex",
+        text: "后续回复",
+        time: Date.now(),
+      });
+      render();
+    });
+    assert.ok(
+      await view.evaluate(
+        () => document.querySelector("section").scrollTop < 100,
+      ),
+    );
+    await view.click("#latest");
+    assert.ok(
+      await view.evaluate(() => {
+        const s = document.querySelector("section");
+        return s.scrollHeight - s.clientHeight - s.scrollTop < 2;
+      }),
+    );
+    assert.equal(await view.inputValue("form > textarea"), "没发的草稿");
+  }
+  await side.click("#closeDirect");
+  await page.click("#new");
+  await page.waitForSelector("#ideas");
+  assert.ok(await page.isHidden("#jumpMine"));
+});

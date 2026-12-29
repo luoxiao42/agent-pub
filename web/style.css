@@ -210,6 +210,76 @@ h1 {
   display: flex;
   gap: 14px;
   line-height: 1.8;
+  --bubble: #f2efe8;
+}
+.msg[data-speaker="GPT"],
+.msg[data-speaker="Codex"] {
+  --bubble: #edf0ff;
+}
+.msg[data-speaker="Grok"] {
+  --bubble: #fff0e3;
+}
+.msg[data-speaker="Gemini"] {
+  --bubble: #f4edff;
+}
+.msg[data-speaker="大肥鱼"],
+.msg[data-speaker="DeepSeek"] {
+  --bubble: #e7f4fb;
+}
+.msg[data-speaker="Claude"] {
+  --bubble: #f9e9e1;
+}
+.msg[data-speaker="豆姐"] {
+  --bubble: #ffedf3;
+}
+.msg[data-speaker="Kimi"] {
+  --bubble: #e9eff4;
+}
+.msg[data-speaker="GLM"] {
+  --bubble: #f6f1d9;
+}
+.msg[data-speaker="Qwen"] {
+  --bubble: #eeeafa;
+}
+.msg.mine {
+  --bubble: #c9efdc;
+  flex-direction: row-reverse;
+}
+.msg:not(.report) > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: min(84%, 640px);
+}
+.msg.mine > div {
+  align-items: flex-end;
+}
+.msg:not(.report) > div > .text {
+  background: var(--bubble);
+  padding: 9px 14px;
+  border-radius: 4px 16px 16px;
+  max-width: 100%;
+  line-height: 1.65;
+  text-align: left;
+}
+.msg.mine > div > .text {
+  color: #163e31;
+  border-radius: 16px 4px 16px 16px;
+}
+.msg.mine .postPhoto {
+  object-position: right;
+}
+.msg > div > details,
+.msg > div > small,
+.msg > div > b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.msg .messageTools {
+  flex-wrap: wrap;
+}
+.msg .excerpt {
+  margin-top: 5px;
 }
 .msg b {
   font-size: 14px;
@@ -663,12 +733,39 @@ details input[type="checkbox"] {
 footer {
   position: relative;
 }
+.chatStatus,
+.messageNav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.chatStatus {
+  min-height: 45px;
+}
+#state {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.messageNav button {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 6px 10px;
+  border-radius: 18px;
+}
+#jumpMine {
+  color: #245f4d;
+  background: #e4f3eb;
+}
+#jumpMine:hover {
+  background: #cde9db;
+}
 #latest {
-  position: absolute;
-  right: 4px;
-  top: -38px;
   background: #302e29;
   color: white;
+}
+#latest:hover {
+  background: #514e45;
 }
 #people {
   max-height: 43vh;

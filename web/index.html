@@ -75,8 +75,20 @@
       </header>
       <section><article></article></section>
       <footer>
-        <button id="latest" hidden>↓ 新消息</button>
-        <div id="state" role="status"></div>
+        <div class="chatStatus">
+          <div id="state" role="status"></div>
+          <div class="messageNav">
+            <button id="latest" hidden>↓ 最新</button>
+            <button
+              id="jumpMine"
+              hidden
+              aria-keyshortcuts="Meta+J Control+J"
+              title="定位我发的消息（⌘ / Ctrl + J）"
+            >
+              ↑ 我的消息
+            </button>
+          </div>
+        </div>
         <div id="approval" hidden role="status">
           <b></b><button id="reviewAction">查看请求</button>
         </div>

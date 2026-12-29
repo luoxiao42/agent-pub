@@ -8,6 +8,7 @@ let rooms = [],
   signature = "",
   rendered = 0,
   firstPost = 0,
+  mineIndex = -1,
   freezing = false;
 const drafts = new Map(),
   photoDrafts = new Map();
@@ -512,7 +513,8 @@ function render() {
   const switched = feed.dataset.room !== id;
   const follow =
     switched ||
-    scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 70 ||
+    (mineIndex < 0 &&
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 70) ||
     (rendered < r.posts.length && r.posts.at(-1)?.who === "你");
   if (key !== signature || rendered !== r.posts.length) {
     if (switched || rendered > r.posts.length)
@@ -532,6 +534,7 @@ function render() {
         );
     }
     signature = key;
+    const previousCount = rendered;
     rendered = r.posts.length;
     if (!r.posts.length) {
       feed.append($("template").content.cloneNode(true));
@@ -562,6 +565,9 @@ function render() {
       const post = r.posts[index];
       const msg = el("div", "", "msg"),
         body = el("div", "");
+      if (post.who === "你") msg.classList.add("mine");
+      else if (r.work) msg.classList.add("report");
+      else msg.dataset.speaker = post.role || post.who;
       const head = el("b", post.who === "你" ? "我" : post.name || post.who);
       if (post.manual) head.append(el("small", "  · 手动转入"));
       else if (post.name && post.name !== post.who)
@@ -583,19 +589,7 @@ function render() {
         const q = r.posts[post.quote];
         const excerpt = btn(
           (q.name || q.who) + " · " + q.text.slice(0, 100),
-          () => {
-            if (post.quote < firstPost) loadEarlier(post.quote);
-            const source =
-              feed.querySelectorAll(".msg")[post.quote - firstPost];
-            source.scrollIntoView({ block: "center" });
-            source.animate(
-              [
-                { backgroundColor: "#f7e3b8" },
-                { backgroundColor: "transparent" },
-              ],
-              1400,
-            );
-          },
+          () => locateMessage(post.quote),
         );
         excerpt.className = "excerpt";
         excerpt.title = "定位原消息";
@@ -711,10 +705,12 @@ function render() {
         feed.append(el("small", "从这里开始新记忆", "divider"));
       feed.append(msg);
     }
-    if (follow) {
-      scroll.scrollTop = feed.scrollHeight;
-      $("#latest").hidden = true;
-    } else $("#latest").hidden = false;
+    if (follow) mineIndex = -1;
+    else if (r.posts.length > previousCount)
+      $("#latest").textContent = "↓ 新消息";
+    updateNavigation();
+    if (follow) scroll.scrollTop = scroll.scrollHeight;
+    updateLatest();
   }
   statusBar();
   freeze();
@@ -723,12 +719,14 @@ function loadEarlier(start) {
   const scroll = $("section"),
     top = scroll.scrollTop,
     height = scroll.scrollHeight;
-  const hidden = $("#latest").hidden;
+  const previous = mineIndex;
   firstPost = start;
   signature = "";
   render();
   scroll.scrollTop = top + scroll.scrollHeight - height;
-  $("#latest").hidden = hidden;
+  mineIndex = previous;
+  updateNavigation();
+  updateLatest();
 }
 function freeze() {
   if (
@@ -1684,15 +1682,70 @@ $("#import").onclick = async () => {
   await act("send", { guest: $("#guest").value, budget: 0, text });
   $("#tools").close();
 };
+const scroller = $("section");
+function updateLatest() {
+  const latest = $("#latest");
+  const atEnd =
+    scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 8;
+  if (atEnd) latest.textContent = "↓ 最新";
+  latest.hidden = atEnd;
+}
+function updateNavigation() {
+  const posts = current().posts;
+  const mine = $("#jumpMine");
+  const last = posts.findLastIndex((p) => p.who === "你");
+  mine.hidden = last < 0;
+  const previous =
+    mineIndex > 0
+      ? posts.findLastIndex((p, i) => i < mineIndex && p.who === "你")
+      : -1;
+  mine.dataset.target = previous < 0 ? last : previous;
+  mine.textContent =
+    previous >= 0
+      ? "↑ 我的上一条"
+      : mineIndex >= 0 && mineIndex < last
+        ? "↓ 我的最新一条"
+        : "↑ 我的消息";
+}
+function locateMessage(index, own = false) {
+  if (index < 0) return;
+  if (index < firstPost) loadEarlier(index);
+  const row = feed.querySelectorAll(".msg")[index - firstPost];
+  if (!row) return;
+  mineIndex = own ? index : -1;
+  updateNavigation();
+  const target = row.querySelector(".text");
+  row.scrollIntoView({
+    block: row.offsetHeight > scroller.clientHeight ? "start" : "center",
+  });
+  target.animate(
+    [
+      { boxShadow: "0 0 0 3px #39916f" },
+      { boxShadow: "0 0 0 3px transparent" },
+    ],
+    1500,
+  );
+  updateLatest();
+}
+$("#jumpMine").onclick = () =>
+  locateMessage(Number($("#jumpMine").dataset.target), true);
 $("#latest").onclick = () => {
-  $("section").scrollTop = feed.scrollHeight;
-  $("#latest").hidden = true;
+  mineIndex = -1;
+  updateNavigation();
+  scroller.scrollTop = scroller.scrollHeight;
+  updateLatest();
 };
-$("section").onscroll = () => {
-  const s = $("section");
-  if (s.scrollHeight - s.scrollTop - s.clientHeight < 70)
-    $("#latest").hidden = true;
+scroller.onscroll = () => {
+  const wasReading = !$("#latest").hidden;
+  updateLatest();
+  if (wasReading && $("#latest").hidden && mineIndex >= 0 && current()) {
+    mineIndex = -1;
+    updateNavigation();
+  }
 };
+const resizeMessages = new ResizeObserver(updateLatest);
+resizeMessages.observe(scroller);
+resizeMessages.observe(feed);
 
 const apiForm = $("#apiForm");
 async function manageApi(data) {
@@ -2040,6 +2093,11 @@ document.addEventListener("keydown", (e) => {
     $("dialog[open]")
   )
     return;
+  if (e.key.toLowerCase() === "j" && !$("#jumpMine").hidden && !composing) {
+    e.preventDefault();
+    if (!e.repeat) $("#jumpMine").click();
+    return;
+  }
   const target = { n: $("#new"), l: input }[e.key.toLowerCase()];
   if (!target) return;
   e.preventDefault();
