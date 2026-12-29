@@ -108,6 +108,7 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await page.goto("http://127.0.0.1:" + port);
     await page.waitForSelector("#ideas");
     await page.click("#round");
+    assert.equal(await page.locator("#workTitle").count(), 0);
     await page.fill("#goal", "哪一段有问题？");
     const original = "原文 <b>测试</b>\n\n原结尾";
     await page.setInputFiles("#sourceFile", {
@@ -118,6 +119,7 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await page.click("#runWork");
     await page.waitForSelector("#desk");
     await page.waitForFunction(() => current().work?.status === "done");
+    assert.equal(await page.innerText("#docTitle"), "哪一段有问题？");
     assert.equal(await page.inputValue("#viewDoc"), "summary");
     assert.match(await page.innerText("#paper"), /少数意见/);
     await page.getByText("带入协作改稿", { exact: true }).click();
@@ -128,6 +130,12 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await page.waitForFunction(
       () => current().work?.mode === "edit" && current().work.status === "done",
     );
+    assert.equal(await page.innerText("#docTitle"), "原文 <b>测试</b>");
+    await page.click("#docTitle", { button: "right" });
+    await page.locator("#roomMenu").getByText("重命名").click();
+    await page.fill("#roomName", "修改稿");
+    await page.click("#saveName");
+    await page.locator("#docTitle", { hasText: "修改稿" }).waitFor();
     assert.equal(await page.locator(".change").count(), 2);
     assert.equal(await page.locator("#paper b").count(), 0);
     assert.ok(await page.locator("#paper mark").count());
@@ -142,6 +150,7 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     assert.equal(await page.locator(".change input").last().isChecked(), false);
     const htmlDownload = page.waitForEvent("download");
     await page.click("#saveDoc");
+    assert.match((await htmlDownload).suggestedFilename(), /^修改稿/);
     const html = readFileSync(await (await htmlDownload).path(), "utf8");
     assert.match(html, /<mark>/);
     assert.doesNotMatch(html, /<script|<b>测试/);
@@ -233,6 +242,7 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await page.waitForFunction(
       () => current().work?.solutions && current().work.status === "done",
     );
+    assert.equal(await page.innerText("#docTitle"), "比较两种方案");
     await page
       .getByText("检索来源", { exact: true })
       .filter({ visible: true })

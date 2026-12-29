@@ -191,14 +191,18 @@ test(
       .or(page.locator(".text").filter({ hasText: "claude" }))
       .first()
       .waitFor();
-    await page.click("#shortcut");
+    await page.click("#preferences");
+    await page.selectOption("#sendShortcut", "modifier");
+    await page.click("#preferencesPanel .close");
     await page.selectOption("#budget", "0");
     await page.fill("form textarea", "second");
     await page.keyboard.press("Enter");
     assert.equal(await page.inputValue("form textarea"), "second\n");
     await page.keyboard.press("Control+Enter");
     await page.getByText("second", { exact: true }).waitFor();
-    await page.click("#shortcut");
+    await page.click("#preferences");
+    await page.selectOption("#sendShortcut", "enter");
+    await page.click("#preferencesPanel .close");
     await page.click("#new");
     await page.waitForSelector("#ideas");
     await page.selectOption("#budget", "2");
@@ -227,7 +231,9 @@ test(
     assert.match(await page.innerText("#usageBody"), /mock-grok/);
     assert.match(await page.innerText("#usageBody"), /mock-codex/);
     await page.click("#usagePanel .close");
+    await page.click("#preferences");
     await page.uncheck("#chatWeb");
+    await page.click("#preferencesPanel .close");
     await page.reload();
     await page.getByText("本轮结束").waitFor();
     await page.click("#new");
@@ -252,6 +258,7 @@ test(
     await page.click("#more");
     await page.click("#delete");
     await page.getByText("first reply").waitFor();
+    await page.click("#preferences");
     await page.click("#settings");
     await page.click("[data-member=Gemini] summary b");
     const sample = page.locator("[data-member=Gemini] .voiceSample");
@@ -278,6 +285,7 @@ test(
     await page.getByText("@小星", { exact: true }).first().waitFor();
     await page.click("#new");
     await page.waitForSelector("#ideas");
+    await page.click("#preferences");
     await page.click("#settings");
     assert.equal(await page.inputValue("#memory"), "");
     assert.equal(await length.inputValue(), "220");
@@ -300,6 +308,7 @@ test(
     page.once("dialog", (d) => d.accept());
     await page.getByText("记住", { exact: true }).last().click();
     await page.getByText("群设置已保存").waitFor();
+    await page.click("#preferences");
     await page.click("#settings");
     assert.match(await page.inputValue("#memory"), /reply here/);
     await page.click("#panel .close");
@@ -695,31 +704,54 @@ test(
     page.setDefaultTimeout(6000);
     await page.goto(url);
     await page.waitForSelector("#ideas");
+    await page.fill("form textarea", "群聊草稿");
+    const original = await page.evaluate(() => id);
     await page.click("#direct");
     await page.click('#directList [data-who="Grok"]');
-    await page.waitForFunction(() => current()?.direct === "Grok");
-    assert.ok(await page.isHidden("#budget"));
-    assert.ok(await page.isHidden("#modes"));
-    await page.fill("form textarea", "@Gemini check this");
-    await page.click("#send");
-    await page.getByText("second reply", { exact: true }).waitFor();
+    const side = await privateFrame(page);
+    assert.equal(await page.evaluate(() => id), original);
+    assert.ok(await page.isVisible("#modes"));
+    await side.waitForFunction(() => current()?.direct === "Grok");
+    assert.ok(await side.isHidden("#budget"));
+    assert.ok(await side.isHidden("#modes"));
+    await side.fill("form textarea", "@Gemini check this");
+    await side.click("#send");
+    await side.getByText("second reply", { exact: true }).waitFor();
     assert.deepEqual(
-      await page.evaluate(() => current().posts.map((p) => p.who)),
+      await side.evaluate(() => current().posts.map((p) => p.who)),
       ["你", "Grok"],
     );
-    await page.getByText(/网页搜 X · 完成 1 次/).waitFor();
-    await page.uncheck("#chatWeb");
-    await page.click("#settings");
-    assert.equal(await page.locator("#cards details:visible").count(), 1);
+    await side.getByText(/网页搜 X · 完成 1 次/).waitFor();
+    await side.click("#chatSettings");
+    await side.uncheck("#chatWeb");
+    await side.click("#preferencesPanel .close");
+    await side.click("#chatSettings");
+    await side.click("#settings");
+    assert.equal(await side.locator("#cards details:visible").count(), 1);
     assert.ok(
-      await page.isDisabled("#cards details:visible input[type=checkbox]"),
+      await side.isDisabled("#cards details:visible input[type=checkbox]"),
     );
-    await page.click("#panel .close");
-    await page.reload();
-    await page.waitForSelector("nav .active");
-    assert.ok(!(await page.isChecked("#chatWeb")));
-    await page.click("#new");
-    await page.waitForSelector("#budget");
+    await side.click("#panel .close");
+    await side.fill("form textarea", "私聊草稿");
+    await side.click("#closeDirect");
+    await page.waitForSelector("#privatePanel", { state: "hidden" });
+    assert.equal(await page.inputValue("form textarea"), "群聊草稿");
+    await page.click('#people [aria-label="和 Grok 私聊"]');
+    await page.waitForSelector("#privatePanel");
+    assert.equal(await side.inputValue("form textarea"), "私聊草稿");
+    assert.ok(!(await side.isChecked("#chatWeb")));
+    assert.equal(
+      await page.evaluate(() => rooms.filter((r) => r.direct).length),
+      1,
+    );
+    await page.click('#people [aria-label="和 Codex 私聊"]');
+    await side.waitForFunction(() => current()?.direct === "Codex");
+    assert.equal(await side.inputValue("form textarea"), "");
+    await page.click('#people [aria-label="和 Grok 私聊"]');
+    await side.waitForFunction(() => current()?.direct === "Grok");
+    assert.equal(await side.inputValue("form textarea"), "私聊草稿");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#privatePanel", { state: "hidden" });
     assert.ok(await page.isChecked("#chatWeb"));
   },
 );
@@ -744,7 +776,10 @@ test(
     assert.equal(await page.locator("aside #self").count(), 0);
     await page.click("#preferences");
     await page.selectOption("#sendShortcut", "modifier");
-    assert.match(await page.innerText("#shortcut"), /Ctrl/);
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("pub.shortcut")),
+      "modifier",
+    );
     await page.selectOption("#sendShortcut", "enter");
     await page.click("#self");
     assert.ok(await page.isHidden("#preferencesPanel"));
@@ -863,8 +898,9 @@ test("settings exposes member management, role presets and per-chat tools", asyn
   for (const name of ["Claude", "Kimi", "Qwen", "GLM", "豆姐"])
     assert.ok(roles.includes(name));
   await page.click("#providers .close");
-  await page.click('#people [aria-label="和 Grok 新建私聊"]');
-  await page.waitForFunction(() => current()?.direct === "Grok");
+  await page.click('#people [aria-label="和 Grok 私聊"]');
+  const side = await privateFrame(page);
+  await side.waitForFunction(() => current()?.direct === "Grok");
   assert.equal(await page.locator("#panel:visible").count(), 0);
   await page.click("#new");
   await page.waitForSelector("#budget");
@@ -883,14 +919,14 @@ test("settings exposes member management, role presets and per-chat tools", asyn
   await page.click("#preferences");
   await page.click("#privateTools");
   await page.click('#directList [data-who="Codex"]');
-  await page.waitForSelector("#permissions");
-  assert.match(await page.innerText("#policyInfo"), /Codex/);
-  assert.equal(await page.locator("#ruleList select").count(), 6);
-  await page.click("#permissions .close");
-  await page.click("#preferences");
-  await page.click("#privateTools");
-  await page.waitForSelector("#permissions");
-  assert.equal(await page.evaluate(() => current().posts.length), 0);
+  await side.waitForSelector("#permissions");
+  assert.match(await side.innerText("#policyInfo"), /Codex/);
+  assert.equal(await side.locator("#ruleList select").count(), 6);
+  await side.click("#permissions .close");
+  await side.click("#chatSettings");
+  await side.click("#privateTools");
+  await side.waitForSelector("#permissions");
+  assert.equal(await side.evaluate(() => current().posts.length), 0);
 });
 
 test("adding an API from private chat leaves the recipient alone and removal retires its permissions", async (t) => {
@@ -904,44 +940,87 @@ test("adding an API from private chat leaves the recipient alone and removal ret
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.waitForSelector("#ideas");
-  await page.click('#people [aria-label="和 Grok 新建私聊"]');
-  await page.waitForFunction(() => current()?.direct === "Grok");
+  await page.click('#people [aria-label="和 Grok 私聊"]');
+  const side = await privateFrame(page);
+  await side.waitForFunction(() => current()?.direct === "Grok");
   async function add() {
-    await page.click("#api");
-    await page.fill("#apiForm [name=name]", "LocalTest");
-    await page.fill("#apiForm [name=base]", "http://127.0.0.1:11434/v1");
-    await page.fill("#apiForm [name=model]", "demo");
-    await page.click("#addApi");
-    await page
+    await side.click("#chatSettings");
+    await side.click('[data-open="api"]');
+    await side.fill("#apiForm [name=name]", "LocalTest");
+    await side.fill("#apiForm [name=base]", "http://127.0.0.1:11434/v1");
+    await side.fill("#apiForm [name=model]", "demo");
+    await side.click("#addApi");
+    await side
       .locator("#accounts")
       .getByText(/LocalTest/)
       .waitFor();
-    await page.click("#providers .close");
+    await side.click("#providers .close");
   }
   await add();
-  assert.ok(await page.isHidden("#panel"));
-  assert.deepEqual(await page.evaluate(() => current().members), ["Grok"]);
+  assert.ok(await side.isHidden("#panel"));
+  assert.deepEqual(await side.evaluate(() => current().members), ["Grok"]);
   await page.click("#direct");
   await page.click('[data-who="LocalTest"]');
-  await page.waitForFunction(() => current()?.direct === "LocalTest");
+  await side.waitForFunction(() => current()?.direct === "LocalTest");
   if (process.platform === "darwin") {
-    await page.click("#preferences");
-    await page.click("#privateTools");
-    await page.selectOption('[data-rule="page"]', "ask");
-    await page.click("#saveRules");
-    await page.waitForFunction(
+    await side.click("#chatSettings");
+    await side.click("#privateTools");
+    await side.selectOption('[data-rule="page"]', "ask");
+    await side.click("#saveRules");
+    await side.waitForFunction(
       () => current().permissions?.rules.page === "ask",
     );
   }
-  await page.click("#api");
+  await side.click("#chatSettings");
+  await side.click('[data-open="api"]');
   page.once("dialog", (d) => d.accept());
-  await page.getByText("移除", { exact: true }).click();
-  await page.waitForFunction(() => !current().members.length);
-  await page.click("#providers .close");
+  await side.getByText("移除", { exact: true }).click();
+  await side.waitForFunction(() => !current().members.length);
+  await side.click("#providers .close");
   await add();
   await page.reload();
   await page.waitForSelector("nav .active");
-  assert.ok(await page.isDisabled("#send"));
-  assert.ok(await page.isHidden("#rights"));
-  assert.equal(await page.evaluate(() => !!current().permissions), false);
+  await page
+    .locator("nav button")
+    .filter({ hasText: "私聊 · LocalTest" })
+    .click();
+  const restored = await privateFrame(page);
+  assert.ok(await restored.isDisabled("#send"));
+  await restored.click("#chatSettings");
+  assert.ok(await restored.isDisabled("#privateTools"));
+  assert.equal(await restored.evaluate(() => !!current().permissions), false);
+});
+
+async function privateFrame(page) {
+  const frame = await (
+    await page.waitForSelector("#privatePanel")
+  ).contentFrame();
+  await frame.waitForSelector("#closeDirect");
+  return frame;
+}
+test("context menu targets an inactive room and leaves the current draft alone", async (t) => {
+  const { url } = await mockChatServer(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  await page.goto(url);
+  await page.waitForSelector("#ideas");
+  await page.click("#new");
+  const other = page.locator("nav button:not(.active)").first();
+  await other.waitFor();
+  await page.fill("form textarea", "草稿");
+  await other.click({ button: "right" });
+  await page.locator("#roomMenu").getByText("重命名").click();
+  await page.fill("#roomName", "另一个话题");
+  await page.press("#roomName", "Enter");
+  await page.getByText("另一个话题", { exact: true }).waitFor();
+  await other.click({ button: "right" });
+  await page.locator("#roomMenu").getByText("置顶").click();
+  await page.waitForSelector("nav button.pinned");
+  await other.click({ button: "right" });
+  await page.locator("#roomMenu").getByText("归档").click();
+  await page.waitForSelector("#archives");
+  assert.equal(await page.inputValue("form textarea"), "草稿");
+  assert.equal(await page.innerText("#title"), "新话题");
 });

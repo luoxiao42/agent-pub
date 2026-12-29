@@ -15,7 +15,8 @@
         <small>1.7</small>
       </h2>
       <div class="newChats">
-        <button id="new">＋　新话题</button><button id="direct">私聊</button>
+        <button id="new">＋　新话题</button
+        ><button id="direct">新建私聊</button>
       </div>
       <div id="modes" hidden>
         <button id="round">圆桌讨论</button><button id="edit">协作改稿</button
@@ -60,8 +61,17 @@
         <button id="menu" aria-label="打开侧栏">☰</button
         ><strong id="title"></strong><span id="online">连接中</span
         ><button id="showDesk" hidden>工作区</button
-        ><button id="summary">小结</button><button id="settings">群设置</button
-        ><button id="more" aria-label="更多操作">•••</button>
+        ><button id="summary">小结</button>
+        <button id="chatSettings" aria-label="聊天设置">设置</button>
+        <button id="more" aria-label="更多操作">•••</button>
+        <button
+          id="closeDirect"
+          hidden
+          aria-label="关闭私聊"
+          title="关闭私聊（Esc）"
+        >
+          ×
+        </button>
       </header>
       <section><article></article></section>
       <footer>
@@ -126,7 +136,6 @@
                 <path d="M2 15l5-4 3 2 4-5 4 5" />
               </svg>
             </button>
-            <button type="button" id="rights" hidden>工具权限</button>
             <div id="mentions"></div>
             <select id="budget" aria-label="聊天模式与发言上限">
               <option value="free">自由群聊</option>
@@ -142,16 +151,7 @@
             <button id="send" aria-label="发送">↑</button>
           </div>
         </form>
-        <p>
-          <label
-            id="chatLookup"
-            hidden
-            title="成员自行判断是否搜索公开网页，可能额外计费。此设置适用于本机所有聊天话题，涉及隐私请关闭。"
-            ><input type="checkbox" id="chatWeb" /> 按需联网</label
-          >
-          <span id="hint">同时思考，每人一次</span> ·
-          <button id="shortcut" type="button">回车发送</button>
-        </p>
+        <p><span id="hint"></span><span id="networkHint"></span></p>
       </footer>
     </main>
     <div id="desk" hidden>
@@ -198,12 +198,6 @@
         <h3 id="kind"></h3>
         <button class="close">关闭</button>
       </div>
-      <label
-        >标题<input
-          id="workTitle"
-          maxlength="80"
-          placeholder="留空时从正文或目标提取"
-      /></label>
       <label
         >目标与不能改的地方<textarea
           id="goal"
@@ -316,11 +310,12 @@
           <option value="modifier">⌘ / Ctrl + 回车</option>
         </select>
       </label>
+      <label id="chatLookup" hidden
+        ><span>按需联网</span><input type="checkbox" id="chatWeb"
+      /></label>
       <div id="preferenceLinks">
         <button id="privateTools">私聊工具权限<small></small></button>
-        <button data-open="settings">
-          成员与人设<small>当前对话 ›</small>
-        </button>
+        <button id="settings">成员与人设<small>当前对话 ›</small></button>
         <button data-open="api">API 成员管理<small>添加或移除 ›</small></button>
         <button data-open="usage">Token 用量<small>查看统计 ›</small></button>
       </div>
@@ -475,6 +470,7 @@
         </div>
       </div>
     </dialog>
+    <dialog id="roomMenu" aria-label="话题快捷操作"></dialog>
     <dialog id="renameDialog" aria-label="重命名话题">
       <h3>重命名话题</h3>
       <input id="roomName" maxlength="54" aria-label="话题名称" />

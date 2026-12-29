@@ -81,13 +81,23 @@ export function createWork(r: Room, data: Partial<Work>): Work {
     "请指定负责人并避免重复成员",
   );
   check(rounds === 1 || rounds === 2);
+  const purpose = field(goal!, 2000);
+  const material = field(source, 30000, mode === "round");
+  const firstLine = (mode === "edit" ? material : purpose)
+    .trim()
+    .split(/\r?\n/)[0]
+    .replace(/^#+\s*/, "")
+    .trim();
+  const inferred = Array.from(firstLine || purpose.trim())
+    .slice(0, 36)
+    .join("");
   return {
     mode,
     web: mode === "round" && data.web === true,
     solutions: mode === "round" && data.solutions === true,
-    title: field(title!, 80),
-    goal: field(goal!, 2000),
-    source: field(source, 30000, mode === "round"),
+    title: field(title || inferred, 80),
+    goal: purpose,
+    source: material,
     context: field(context, 8000, true),
     lead,
     seats: team,

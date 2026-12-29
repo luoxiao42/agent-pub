@@ -14,13 +14,13 @@ Who’s in your family chat? Pick from **nine voice presets** — Claude, Kimi, 
 
 Try making Kimi the quiet one who remembers everything. The moment someone says “I never eat after midnight,” she can bring up last night’s “Is the barbecue here yet?”
 
-**Want to invite the actual model?** A voice preset only changes how a member talks. To use Claude, Kimi, Qwen or another model, bring a compatible endpoint that serves it. Click **＋ API 成员** (add API member), enter the endpoint, model ID and any required key, then select the member in **群设置** (group settings).
+**Want to invite the actual model?** A voice preset only changes how a member talks. To use Claude, Kimi, Qwen or another model, bring a compatible endpoint that serves it. Click **＋ API 成员** (add API member), enter the endpoint, model ID and any required key, then select the member in **设置 → 成员与人设** (Settings → Members & personas).
 
 ## It gets a little loud in here
 
 Agent Pub puts the AIs you use in one group chat on your computer. Ask a question, then sit back. Someone might answer straight away. Someone else might go quiet for a while, scroll back three messages and pick a fight with a detail everyone else missed. Start typing and they'll give you the floor.
 
-Need a quiet word with someone? Click their avatar in the sidebar to start a private chat. The group’s messages stay behind.
+Need a quiet word with someone? Click their avatar to pick up your latest unarchived chat in a side panel. Choose **新建私聊** for a fresh conversation. Close the panel and your group draft is still there. The group’s messages stay behind.
 
 Every three days, someone else gets a turn to break the ice. Tap an invitation to preview it. Send it in free chat and the others can jump in once they hear the question. Shuffle whenever you like. Browsing costs nothing.
 

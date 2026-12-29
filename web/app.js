@@ -59,37 +59,100 @@ function mention(a) {
   photoHint();
   freeze();
 }
+// The host owns the event stream. The side panel keeps its own DOM, drafts,
+// attachments and current room, and only renders a requested direct conversation.
+const inPanel =
+  location.pathname === "/private-panel" && window.parent !== window;
+let panel,
+  sideId = "",
+  toolsOnOpen = false;
+if (inPanel) {
+  document.body.classList.add("privateView");
+  $("#closeDirect").hidden = false;
+  $("#closeDirect").onclick = () => parent.closePrivate();
+}
+function closePrivate() {
+  if (!panel || panel.hidden) return;
+  panel.contentWindow?.privateView?.dismiss();
+  panel.hidden = true;
+  sideId = "";
+  toolsOnOpen = false;
+  document.body.classList.remove("withPrivate");
+  $("nav .sideActive")?.classList.remove("sideActive");
+  input.focus({ preventScroll: true });
+}
+function updatePrivate(focus = false) {
+  if (!sideId || !panel?.contentWindow?.privateView) return;
+  const selected = rooms.find((r) => r.id === sideId);
+  if (!selected?.direct) {
+    panel.inert = true;
+    return;
+  }
+  panel.inert = false;
+  panel.contentWindow.privateView.sync(
+    { ...snapshot, rooms: [selected] },
+    sideId,
+    toolsOnOpen,
+    focus,
+  );
+  toolsOnOpen = false;
+}
+function openPrivate(next, tools = false) {
+  if (inPanel) return;
+  sideId = next;
+  toolsOnOpen = tools;
+  document.body.classList.remove("open");
+  document.body.classList.add("withPrivate");
+  $("#directPicker").close();
+  if (!panel) {
+    panel = el("iframe", "");
+    panel.id = "privatePanel";
+    panel.title = "私聊侧窗";
+    panel.onload = () => updatePrivate(true);
+    panel.src = "/private-panel";
+    document.body.append(panel);
+  }
+  panel.hidden = false;
+  for (const b of document.querySelectorAll("nav button"))
+    b.classList.toggle("sideActive", b.dataset.room === next);
+  updatePrivate(true);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.isComposing || $("dialog[open]")) return;
+  if (inPanel) parent.closePrivate();
+  else closePrivate();
+});
+function privateAvatar(a, icon, label) {
+  const b = btn("", (e) => {
+    e.stopPropagation();
+    const recent = rooms
+      .filter((r) => r.direct === a && !r.archived && r.members.includes(a))
+      .sort((x, y) => y.updated - x.updated)[0];
+    if (recent) openPrivate(recent.id);
+    else return startDirect(a, b);
+  });
+  b.title = "和 " + label + " 私聊";
+  b.setAttribute("aria-label", b.title);
+  b.className = "privateAvatar";
+  b.append(icon);
+  return b;
+}
 function members(r) {
   const key = r.id + JSON.stringify([r.members, r.profiles, snapshot.versions]);
   if (key === seenKey) return;
   seenKey = key;
   const people = $("#people"),
     mentions = $("#mentions");
-  people.replaceChildren(
-    el(
-      "small",
-      r.direct ? "私聊成员 · 点击设定人设" : "点头像私聊 · 点名字设人设",
-    ),
-  );
+  people.replaceChildren(el("small", "本机成员 · 点击私聊"));
   mentions.replaceChildren();
   for (const [a, v] of Object.entries(snapshot.versions)) {
     if (r.direct && a !== r.direct) continue;
-    const p = r.profiles[a],
-      row = el("div", "");
+    const p = r.profiles[a];
     const icon = portrait(a, p.role);
-    let avatar = icon;
-    if (v && !r.direct) {
-      avatar = btn("", (e) => {
-        e.stopPropagation();
-        return startDirect(a, avatar);
-      });
-      avatar.title = "和 " + p.alias + " 新建私聊";
-      avatar.setAttribute("aria-label", avatar.title);
-      avatar.className = "privateAvatar";
-      avatar.append(icon);
-    }
+    const row =
+      v && !r.direct ? privateAvatar(a, icon, p.alias) : el("div", "");
+    if (!row.childElementCount) row.append(icon);
     row.append(
-      avatar,
       el("b", p.alias),
       el(
         "span",
@@ -105,8 +168,7 @@ function members(r) {
     const status = row.querySelector("span");
     status.dataset.memberStatus = a;
     status.dataset.rest = status.textContent;
-    row.title = a + " · " + (v || "安装后重启服务") + " · " + p.role;
-    row.onclick = settings;
+    if (!v) row.title = a + " · 安装后重启服务";
     people.append(row);
     if (!r.direct && r.members.includes(a)) {
       const b = btn("@" + p.alias, () => mention(a));
@@ -124,9 +186,13 @@ function el(tag, txt, cls) {
   return e;
 }
 function select(next) {
+  if (!inPanel && rooms.find((r) => r.id === next)?.direct)
+    return openPrivate(next);
+  if (!inPanel) closePrivate();
   if (id !== next) {
     modeKey = "";
-    setQuote();
+    quote = undefined;
+    $("#quote").replaceChildren();
     for (const d of document.querySelectorAll("dialog[open]")) d.close();
   }
   if (current()) drafts.set(id, input.value);
@@ -148,18 +214,61 @@ async function act(action, more = {}) {
   return (await r.json()).id;
 }
 window.onunhandledrejection = (e) => alert(e.reason.message);
-const events = new EventSource("/events");
+const events = inPanel ? new EventTarget() : new EventSource("/events");
+if (inPanel)
+  window.privateView = {
+    sync(data, next, tools, focus) {
+      if (tools) requestedPolicy = next;
+      if ($("#usagePanel").open) refreshUsage();
+      if (id && id !== next) drafts.set(id, input.value);
+      snapshot = data;
+      rooms = data.rooms;
+      online = true;
+      $("#online").textContent = "● 本地已连接";
+      if (id !== next) select(next);
+      else render();
+      if (focus && !$("dialog[open]")) input.focus();
+    },
+    dismiss() {
+      for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    },
+    draft(key) {
+      return hasDraft({ id: key });
+    },
+    drop(key) {
+      drafts.delete(key);
+      photoDrafts.delete(key);
+      if (id === key) {
+        rooms = [];
+        snapshot = { ...snapshot, rooms: [] };
+        input.value = "";
+        id = "";
+        feed.replaceChildren();
+        for (const d of document.querySelectorAll("dialog[open]")) d.close();
+      }
+    },
+    offline() {
+      events.onerror();
+    },
+    event(kind, data) {
+      events.dispatchEvent(new MessageEvent(kind, { data }));
+    },
+  };
 events.addEventListener("stages", (event) => {
   const data = JSON.parse(event.data);
+  if (sideId && data.id === sideId)
+    panel?.contentWindow?.privateView?.event("stages", event.data);
   const r = rooms.find((room) => room.id === data.id);
   if (!r) return;
   r.stages = data.stages;
   if (id === r.id) statusBar();
 });
 events.addEventListener("usage", () => {
+  if (sideId) panel?.contentWindow?.privateView?.event("usage", "");
   if ($("#usagePanel").open) refreshUsage();
 });
 events.onerror = () => {
+  panel?.contentWindow?.privateView?.offline();
   online = false;
   $("#online").textContent = "重连中";
   $("#send").disabled = true;
@@ -169,6 +278,18 @@ events.onmessage = (e) => {
   const previous = rooms;
   rooms = snapshot.rooms;
   const live = new Set(rooms.map((r) => r.id));
+  for (const old of previous)
+    if (old.direct && !live.has(old.id))
+      panel?.contentWindow?.privateView?.drop(old.id);
+  if (
+    sideId &&
+    previous.some((r) => r.id === sideId) &&
+    (!live.has(sideId) ||
+      (previous.some((r) => r.id === sideId && !r.archived) &&
+        rooms.some((r) => r.id === sideId && r.archived)))
+  )
+    closePrivate();
+  updatePrivate();
   for (const key of photoDrafts.keys())
     if (!live.has(key)) photoDrafts.delete(key);
   for (const key of invitations.keys())
@@ -180,9 +301,13 @@ events.onmessage = (e) => {
   online = true;
   $("#online").textContent = "● 本地已连接";
   $("#send").disabled = false;
-  const visible = new Set(rooms.filter((r) => !r.archived).map((r) => r.id));
+  const visible = new Set(
+    rooms.filter((r) => !r.archived && !r.direct).map((r) => r.id),
+  );
+  const linked = current()?.direct ? id : "";
   if (
     !current() ||
+    linked ||
     (current().archived && previous.some((r) => r.id === id && !r.archived))
   ) {
     const index = previous.findIndex((r) => r.id === id);
@@ -192,7 +317,8 @@ events.onmessage = (e) => {
         .slice(0, index)
         .reverse()
         .find((r) => visible.has(r.id));
-    select(next?.id || rooms[0].id);
+    select(next?.id || [...visible][0]);
+    if (linked) openPrivate(linked);
   } else {
     render();
     if (manager.open) showHistory();
@@ -312,7 +438,9 @@ window.addEventListener("focus", refreshIdeas);
 setInterval(refreshIdeas, 60000);
 let modeKey = "";
 function roomTitle(r) {
-  return r.direct ? "私聊 · " + r.direct + " · " + r.title : r.title;
+  if (!r.direct) return r.title;
+  const who = r.profiles[r.direct]?.alias || r.direct;
+  return "私聊 · " + who + (r.title === "新私聊" ? "" : " · " + r.title);
 }
 function render() {
   const r = current();
@@ -325,33 +453,39 @@ function render() {
   $("#budget").hidden = !!r.direct;
   $("#modes").hidden = !!r.direct;
   $("#guests").hidden = !!r.direct;
-  $("#settings").textContent = r.direct ? "私聊设置" : "群设置";
+  $("#settings small").textContent = r.direct ? "本次私聊 ›" : "当前群聊 ›";
   input.setAttribute("aria-label", r.direct ? "私聊消息" : "群消息");
   $("#addPhoto").hidden = !!r.work;
   renderRights(r);
-  members(r);
+  if (!inPanel) members(r);
   workView(r);
   $("#archives").hidden = !rooms.some((room) => room.archived);
-  $("nav").replaceChildren(
-    ...rooms
-      .filter((room) => !room.archived)
-      .map((room) => {
-        const b = el(
-          "button",
-          (room.permissions?.pending
-            ? "待授权 · "
-            : ["busy", "wait"].includes(room.phase)
-              ? "●  "
-              : "") + roomTitle(room),
-          room === r ? "active" : "",
-        );
-        b.classList.toggle("pinned", !!room.pinned);
-        b.title = room.title + (room.pinned ? " · 已置顶" : "");
-        b.onclick = () => select(room.id);
-        return b;
-      }),
-  );
+  if (!inPanel)
+    $("nav").replaceChildren(
+      ...rooms
+        .filter((room) => !room.archived)
+        .map((room) => {
+          const b = el(
+            "button",
+            (room.permissions?.pending
+              ? "待授权 · "
+              : ["busy", "wait"].includes(room.phase)
+                ? "●  "
+                : "") + roomTitle(room),
+            room === r ? "active" : "",
+          );
+          b.classList.toggle("pinned", !!room.pinned);
+          b.title = room.title + (room.pinned ? " · 已置顶" : "");
+          b.dataset.room = room.id;
+          b.classList.toggle("sideActive", room.id === sideId);
+          b.oncontextmenu = (e) => roomMenu(e, room);
+          b.onclick = () => select(room.id);
+          return b;
+        }),
+    );
   $("#title").textContent = (r.archived ? "已归档 · " : "") + roomTitle(r);
+  $("#title").oncontextmenu = (e) => roomMenu(e, r);
+  if (r.work) $("#docTitle").oncontextmenu = (e) => roomMenu(e, r);
   // Posts are append-only. Rebuild on room or presentation changes.
   const key = JSON.stringify([
     id,
@@ -552,8 +686,11 @@ function render() {
         );
       if (!working(r)) body.append(controls);
 
+      const icon = portrait(post.who, post.role || r.profiles[post.who]?.role);
       msg.append(
-        portrait(post.who, post.role || r.profiles[post.who]?.role),
+        !r.direct && snapshot.versions[post.who]
+          ? privateAvatar(post.who, icon, post.name || post.who)
+          : icon,
         body,
       );
       if (index === r.since && index)
@@ -662,22 +799,40 @@ const chatWeb = $("#chatWeb");
 chatWeb.checked = localStorage.getItem("pub.chatWeb") !== "off";
 const lookupKey = () =>
   current()?.direct ? "pub.search." + id : "pub.chatWeb";
-chatWeb.onchange = () =>
+function networkHint() {
+  $("#networkHint").textContent = $("#chatLookup").hidden
+    ? ""
+    : chatWeb.checked
+      ? " · 按需联网"
+      : " · 搜索已关";
+}
+chatWeb.onchange = () => {
   localStorage.setItem(lookupKey(), chatWeb.checked ? "auto" : "off");
+  networkHint();
+};
 window.addEventListener("storage", (e) => {
-  if (e.key === lookupKey()) chatWeb.checked = e.newValue !== "off";
+  if (current() && (e.key === lookupKey() || e.key === "pub.chatWeb")) {
+    renderRights(current());
+    networkHint();
+  }
 });
 let strict = localStorage.getItem("pub.shortcut") === "modifier";
-const shortcut = $("#shortcut");
 function showShortcut() {
-  shortcut.textContent = strict ? "⌘ / Ctrl + 回车发送" : "回车发送";
-  shortcut.title = "点击切换发送方式";
   $("#sendShortcut").value = strict ? "modifier" : "enter";
 }
 showShortcut();
+window.addEventListener("storage", (e) => {
+  if (e.key === "pub.shortcut") {
+    strict = e.newValue === "modifier";
+    showShortcut();
+  }
+});
 const preferences = $("#preferencesPanel");
 $("#preferences").onclick = () => {
   if (!current()) return;
+  $("#preferencesTitle").textContent = inPanel
+    ? "私聊设置 · " + current().direct
+    : "设置";
   preferences.showModal();
   renderRights(current());
 };
@@ -688,7 +843,7 @@ for (const link of preferences.querySelectorAll("[data-open]"))
   };
 $("#privateTools").onclick = () => {
   preferences.close();
-  if (current().direct) $("#rights").click();
+  if (current().direct) openRights();
   else pickDirect(true);
 };
 function setShortcut(modifier) {
@@ -697,10 +852,6 @@ function setShortcut(modifier) {
   showShortcut();
 }
 $("#sendShortcut").onchange = (e) => setShortcut(e.target.value === "modifier");
-shortcut.onclick = () => {
-  setShortcut(!strict);
-  input.focus();
-};
 input.oninput = () => {
   freeze();
   photoHint();
@@ -830,16 +981,12 @@ function renderRights(r) {
   chatWeb.checked =
     (localStorage.getItem(lookupKey()) ??
       localStorage.getItem("pub.chatWeb")) !== "off";
+  $("#chatLookup span").textContent = r.direct
+    ? "本次私聊按需联网"
+    : "群聊按需联网";
   $("#chatLookup").title = r.direct
     ? "只影响这次私聊。按需搜索公开网页，可能额外计费。"
     : "成员自行判断是否搜索公开网页，所有群聊共用，可能额外计费。";
-  $("#rights").hidden = !policy;
-  $("#rights").disabled = r.phase !== "idle";
-  $("#rights").textContent =
-    "工具权限" +
-    (policy && Object.keys(policy.rules).length
-      ? " · " + Object.keys(policy.rules).length
-      : "");
   if (preferences.open) {
     const tools = $("#privateTools");
     const disabled =
@@ -853,11 +1000,13 @@ function renderRights(r) {
           ? "不可用"
           : disabled
             ? "本轮结束后设置"
-            : "本次私聊 ›";
+            : Object.keys(policy.rules).length
+              ? "已启用 " + Object.keys(policy.rules).length + " 项 ›"
+              : "本次私聊 ›";
   }
   if (requestedPolicy === r.id) {
     requestedPolicy = undefined;
-    if (policy && r.phase === "idle") $("#rights").click();
+    if (policy && r.phase === "idle") openRights();
   }
   $("#approval").hidden = !pending;
   $("#approval b").textContent = pending
@@ -870,14 +1019,14 @@ function renderRights(r) {
     !!pending ||
     !!(r.direct && (!r.members.length || !snapshot.versions[r.direct]));
 }
-$("#rights").onclick = () => {
+function openRights() {
   const r = current(),
     p = r.permissions;
   chooseFolder = false;
   $("#policyInfo").textContent =
     "仅限 " +
     r.direct +
-    " 的本次私聊，退出应用后项目权限自动失效。联网搜索由输入框下方单独控制。";
+    " 的本次私聊，退出应用后项目权限自动失效。联网搜索在设置中单独控制。";
   $("#folder").textContent = p.folder || "未授权目录";
   $("#ruleList").replaceChildren();
   for (const [key, label] of Object.entries(policyLabels)) {
@@ -898,7 +1047,7 @@ $("#rights").onclick = () => {
   }
   $("#mcpArgs").value = p.mcp.length ? JSON.stringify(p.mcp) : "";
   $("#permissions").showModal();
-};
+}
 $("#chooseRoot").onclick = () => {
   chooseFolder = true;
   $("#folder").textContent = "保存时选择项目目录";
@@ -972,9 +1121,7 @@ async function startDirect(who, button, tools = false) {
   button.disabled = true;
   try {
     const room = await act("direct", { text: who });
-    requestedPolicy = tools ? room : undefined;
-    select(room);
-    if (!tools) input.focus();
+    openPrivate(room, tools);
   } finally {
     button.disabled = false;
   }
@@ -1019,6 +1166,7 @@ const manager = $("#historyManager"),
   historyRows = $("#historyRows");
 const selectedRooms = new Map();
 const hasDraft = (r) =>
+  (r.direct && !inPanel && panel?.contentWindow?.privateView?.draft(r.id)) ||
   photoDrafts.has(r.id) ||
   !!(r.id === id ? input.value : drafts.get(r.id))?.trim();
 const lockedRoom = (r) => r.phase !== "idle" || working(r);
@@ -1219,14 +1367,15 @@ $("#delete").onclick = async () => {
     $("#tools").close();
   }
 };
-$("#export").onclick = () => {
+$("#export").onclick = () => exportRoom(current());
+function exportRoom(room) {
   const link = el("a", "");
-  link.download = "agent-pub-" + id + ".txt";
+  link.download = "agent-pub-" + room.id + ".txt";
   link.href = URL.createObjectURL(
     new Blob(
       [
-        current()
-          .posts.map(
+        room.posts
+          .map(
             (p) =>
               (p.name || p.who) +
               (p.manual ? "（手动转入）" : "") +
@@ -1243,13 +1392,13 @@ $("#export").onclick = () => {
   );
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-};
+}
 
 function settings() {
   const r = current(),
     cards = $("#cards");
   editVersion = r.updated;
-  $("#panel h3").textContent = r.direct ? "私聊设置" : "群设置";
+  $("#panel h3").textContent = r.direct ? "私聊人设与记忆" : "成员与人设";
   $("#panel .default").hidden = !!r.direct;
   $("#memoryLabel").textContent = r.direct
     ? "私聊记忆 · 仅此对话"
@@ -1350,7 +1499,11 @@ function settings() {
   $("#memory").value = r.memory;
   $("#panel").showModal();
 }
-$("#settings").onclick = settings;
+$("#settings").onclick = () => {
+  preferences.close();
+  settings();
+};
+$("#chatSettings").onclick = () => $("#preferences").click();
 $("#apply").onclick = async () => {
   const members = [],
     profiles = {};
@@ -1407,16 +1560,73 @@ $("#more").onclick = () => {
   $("#answer").value = "";
   $("#tools").showModal();
 };
-$("#rename").onclick = () => {
-  $("#tools").close();
-  $("#roomName").value = current().title;
+const menu = $("#roomMenu");
+let renameId;
+function renameRoom(r) {
+  renameId = r.id;
+  $("#roomName").value = r.title;
   $("#renameDialog").showModal();
   $("#roomName").select();
+}
+function roomMenu(e, r) {
+  e.preventDefault();
+  const item = (label, fn, disabled = false) => {
+    const b = btn(label, () => {
+      menu.close();
+      return fn();
+    });
+    b.disabled = disabled;
+    return b;
+  };
+  const items = [{ id: r.id, updated: r.updated }];
+  menu.replaceChildren(
+    ...(!r.archived
+      ? [item(r.pinned ? "取消置顶" : "置顶", () => togglePin(r))]
+      : []),
+    item("重命名", () => renameRoom(r)),
+    item("导出记录", () => exportRoom(r)),
+    item(
+      r.archived ? "恢复" : "归档",
+      () => act(r.archived ? "restore" : "archive", { items }),
+      lockedRoom(r),
+    ),
+    item(
+      "删除话题",
+      () => {
+        if (confirmRemoval([r])) return act("deleteMany", { items });
+      },
+      lockedRoom(r),
+    ),
+  );
+  menu.showModal();
+  menu.style.left =
+    Math.max(4, Math.min(innerWidth - menu.offsetWidth - 6, e.clientX)) + "px";
+  menu.style.top =
+    Math.max(4, Math.min(innerHeight - menu.offsetHeight - 6, e.clientY)) +
+    "px";
+}
+menu.onclick = (e) => {
+  if (e.target === menu) menu.close();
+};
+menu.onkeydown = (e) => {
+  if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+  e.preventDefault();
+  const choices = [...menu.querySelectorAll("button:enabled")];
+  choices[
+    (choices.indexOf(document.activeElement) +
+      (e.key === "ArrowDown" ? 1 : -1) +
+      choices.length) %
+      choices.length
+  ].focus();
+};
+$("#rename").onclick = () => {
+  $("#tools").close();
+  renameRoom(current());
 };
 $("#saveName").onclick = async () => {
   const text = $("#roomName").value.trim();
   if (!text) return $("#roomName").focus();
-  await act("rename", { text });
+  await act("rename", { id: renameId, text });
   $("#renameDialog").close();
 };
 $("#roomName").onkeydown = (e) => {
@@ -1618,7 +1828,7 @@ function openBrief(mode) {
   $("#researchBox").hidden = edit;
   $("#researchWeb").checked = false;
   $("#kind").textContent = edit ? "协作改稿" : "圆桌讨论";
-  $("#workTitle").value = w?.title || "";
+
   $("#goal").value =
     input.value.trim().slice(0, 2000) ||
     (edit
@@ -1771,7 +1981,6 @@ $("#solutions").onclick = () => {
   $("#sourceLabel").textContent = "补充材料（可选）";
   if (current().work) {
     $("#source").value = "";
-    $("#workTitle").value = "";
   }
   $("#include").checked = false;
   const roles = [
@@ -2160,6 +2369,7 @@ document.addEventListener("drop", (e) => {
     return files.length === 1 ? attachPhoto(files[0]) : alert("一次请发一张图");
   if (files.length !== 1 || !/[.](txt|md|markdown)$/i.test(files[0].name))
     return alert("请拖入一个 TXT 或 Markdown 文件");
+  if (inPanel) return alert("请将稿件拖到群聊区");
   importText(files[0], true);
 });
 $("#sourceFile").onchange = (e) => importText(e.target.files[0]);
@@ -2174,20 +2384,12 @@ async function importText(file, dropped = false) {
   if (dropped && !$("#brief").open) openBrief("edit");
   if ($("#source").value && !confirm("替换当前材料？")) return;
   $("#source").value = text;
-  $("#workTitle").value = file.name.replace(/\.[^.]+$/, "").slice(0, 80);
+
   estimate();
 }
 $("#runWork").onclick = async () => {
   const goal = $("#goal").value.trim(),
     source = $("#source").value;
-  const title =
-    $("#workTitle").value.trim() ||
-    (
-      (workMode === "solutions" ? goal : source)
-        .trim()
-        .split("\n")[0]
-        .replace(/^#+\s*/, "") || goal
-    ).slice(0, 40);
   $("#runWork").disabled = true;
   try {
     const next = await act("work", {
@@ -2199,7 +2401,6 @@ $("#runWork").onclick = async () => {
           !$("#researchBox").hidden &&
           !$("#researchWeb").disabled &&
           $("#researchWeb").checked,
-        title,
         source,
         lead: $("#leader").value,
         seats: selectedSeats(),
@@ -2231,6 +2432,7 @@ function workView(r) {
   }
   $("#showDesk").hidden = !w;
   $("#chatLookup").hidden = !!w || !r.members.some((a) => snapshot.research[a]);
+  networkHint();
   $("form").hidden = Boolean(w?.blind && busy);
   $("#summary").hidden = busy;
   $("#settings").hidden = busy;

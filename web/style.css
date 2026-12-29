@@ -95,7 +95,7 @@ nav button {
   border-top: 1px solid #e3dfd6;
   padding: 18px 0 0;
 }
-#people div,
+#people > :is(div, button),
 header,
 .bar,
 #state {
@@ -103,7 +103,7 @@ header,
   align-items: center;
   gap: 10px;
 }
-#people div {
+#people > :is(div, button) {
   margin: 15px 6px 0;
   font-weight: 550;
   font-size: 14px;
@@ -323,7 +323,7 @@ footer p {
     padding: 18px 0;
   }
 }
-#people div {
+#people > :is(div, button) {
   cursor: pointer;
 }
 #people b {
@@ -590,7 +590,7 @@ details input[type="checkbox"] {
     width: 36px;
     height: 36px;
   }
-  #people div {
+  #people > :is(div, button) {
     margin: 9px 3px;
   }
   dialog {
@@ -670,12 +670,6 @@ footer {
   background: #302e29;
   color: white;
 }
-#shortcut {
-  font-size: 12px;
-  padding: 0 3px;
-  color: #795029;
-  text-decoration: underline dotted;
-}
 #people {
   max-height: 43vh;
   overflow: auto;
@@ -733,9 +727,6 @@ footer {
   }
   #people {
     max-height: 38vh;
-  }
-  #shortcut {
-    font-size: 10px;
   }
 }
 .talk {
@@ -1114,7 +1105,6 @@ body:has(#desk:not([hidden])) #title {
   color: #645948;
 }
 #chatLookup {
-  margin-right: 8px;
   cursor: pointer;
 }
 #chatWeb,
@@ -1423,7 +1413,7 @@ body:has(#desk:not([hidden])) #title {
     max-height: 30vh;
     padding-top: 8px;
   }
-  #people div {
+  #people > :is(div, button) {
     margin: 7px 6px;
   }
   nav button {
@@ -1545,11 +1535,10 @@ h2 img {
 }
 .newChats {
   display: grid;
-  grid-template-columns: 1fr 68px;
+  grid-template-columns: 1fr auto;
   gap: 8px;
 }
 #direct,
-#rights,
 #chooseRoot {
   border: 1px solid #d9d5ca;
   font-weight: 600;
@@ -1749,11 +1738,161 @@ h2 img {
 #preferenceLinks button:hover {
   background: #f6f4ee;
 }
-#people .privateAvatar {
+.privateAvatar {
   flex: none;
+  align-self: flex-start;
   padding: 0;
   border-radius: 50%;
 }
-#people .privateAvatar:hover {
+#people .privateAvatar {
+  width: calc(100% - 12px);
+  border-radius: 10px;
+}
+.privateAvatar:hover {
   box-shadow: 0 0 0 2px #83aa96;
+}
+#roomMenu {
+  position: fixed;
+  margin: 0;
+  width: 154px;
+  padding: 5px;
+  border-radius: 14px;
+  box-shadow: 0 8px 28px #382e2024;
+}
+#roomMenu::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+#roomMenu button {
+  display: block;
+  width: 100%;
+  padding: 9px 14px;
+  background: transparent;
+  text-align: left;
+}
+#roomMenu button:hover,
+#roomMenu button:focus-visible {
+  background: #f2efe7;
+}
+#roomMenu button:last-child {
+  color: #a34038;
+}
+#roomMenu button:disabled {
+  opacity: 0.45;
+}
+#title,
+#docTitle {
+  cursor: context-menu;
+}
+#preferencesPanel #chatLookup[hidden] {
+  display: none;
+}
+#preferencesPanel #chatWeb {
+  width: 16px;
+  height: 16px;
+  margin: 4px;
+}
+nav .sideActive {
+  background: #dcece4;
+  color: #285e47;
+}
+#privatePanel {
+  width: clamp(390px, 36vw, 570px);
+  flex: none;
+  border: 0;
+  border-left: 1px solid #e6e1d7;
+  box-shadow: -5px 0 18px #35210008;
+  background: #fffefa;
+}
+.privateView aside,
+.privateView #menu,
+.privateView #online,
+.privateView #summary,
+.privateView .welcome svg {
+  display: none;
+}
+.privateView header {
+  background: #f1f6f1;
+  gap: 3px;
+  padding: 0 12px;
+}
+.privateView #title {
+  flex: 1;
+  min-width: 0;
+  color: #295747;
+}
+#closeDirect {
+  font-size: 21px;
+  line-height: 1;
+}
+.privateView .msg {
+  gap: 9px;
+}
+.privateView article {
+  gap: 20px;
+}
+.privateView .welcome h1 {
+  font-size: 20px;
+}
+.privateView #chatSettings {
+  font-weight: 550;
+}
+.withPrivate #mentions {
+  flex-wrap: wrap;
+  max-height: 65px;
+  overflow: auto;
+}
+.withPrivate header {
+  padding: 0 12px;
+  gap: 2px;
+}
+.withPrivate #online {
+  display: none;
+}
+.withPrivate #title {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  #privatePanel {
+    position: fixed;
+    inset: 0 0 0 auto;
+    height: 100dvh;
+    width: min(460px, 100vw);
+    z-index: 12;
+    box-shadow: -10px 0 40px #25160324;
+  }
+}
+body:has(#desk:not([hidden])) #privatePanel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  height: 100dvh;
+  z-index: 12;
+  box-shadow: -10px 0 40px #25160324;
+}
+
+@media (min-height: 650px) {
+  .privateView header {
+    height: 72px;
+  }
+}
+@media (min-width: 1101px) {
+  body.withPrivate:has(#desk[hidden]) .bar {
+    flex-wrap: wrap;
+  }
+  body.withPrivate:has(#desk[hidden]) #mentions {
+    flex: 1 1 120px;
+  }
+}
+.privateView .welcome {
+  padding: 0 18px;
+}
+.privateView .welcome div {
+  color: #746c60;
+}
+#preferencesTitle {
+  overflow-wrap: anywhere;
+}
+#people > div {
+  cursor: default;
 }

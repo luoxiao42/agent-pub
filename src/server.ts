@@ -225,7 +225,9 @@ function changeHistory(
     }
   const replacement = [...rooms.values()].some(
     ({ r }) =>
-      !r.work && (ids.has(r.id) ? operation === "restore" : !r.archived),
+      !r.direct &&
+      !r.work &&
+      (ids.has(r.id) ? operation === "restore" : !r.archived),
   )
     ? undefined
     : fresh();
@@ -316,13 +318,15 @@ function add(r: Room, launch = false, persisted = false) {
 }
 for (const row of db.prepare("SELECT data FROM rooms").all())
   add({ ...createRoom("新话题"), ...JSON.parse(String(row.data)) });
-if (![...rooms.values()].some((t) => !t.r.work && !t.r.archived)) add(fresh());
+if (![...rooms.values()].some((t) => !t.r.direct && !t.r.work && !t.r.archived))
+  add(fresh());
 const heartbeat = setInterval(() => {
   publish(": keep-alive\n\n");
 }, 25000);
 heartbeat.unref();
 const files = new Map([
   ["/", "text/html"],
+  ["/private-panel", "text/html"],
   ["/brand.png", "image/png"],
   ["/fish.jpg", "image/jpeg"],
   ["/review.js", "text/javascript"],
@@ -433,7 +437,10 @@ const handle: RequestListener = async (req, res) => {
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; " +
+      (path === "/private-panel"
+        ? "frame-ancestors 'self'; frame-src 'none'"
+        : "frame-ancestors 'none'"),
   );
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   if (req.method === "GET" && /^\/photos\/[a-f0-9-]{36}$/.test(path)) {
@@ -509,7 +516,8 @@ const handle: RequestListener = async (req, res) => {
     return res.end(
       readFileSync(
         new URL(
-          "../web" + (path === "/" ? "/index.html" : path),
+          "../web" +
+            (path === "/" || path === "/private-panel" ? "/index.html" : path),
           import.meta.url,
         ),
       ),
@@ -662,6 +670,10 @@ const handle: RequestListener = async (req, res) => {
     else if (action === "pinRoom" || action === "unpinRoom") {
       table.r.pinned = action === "pinRoom";
       table.save();
+    } else if (action === "rename" && typeof text === "string" && text.trim()) {
+      table.r.title = Array.from(text.trim()).slice(0, 54).join("");
+      if (table.r.work) table.r.work.title = table.r.title;
+      table.save();
     } else if (action === "work" || action === "blind") {
       if (table.r.direct) throw Error("请先切换到群聊");
       const spec =
@@ -758,10 +770,7 @@ const handle: RequestListener = async (req, res) => {
       table.configure(r.members, r.profiles, note);
     } else if (action === "skip" && table.r.left) table.skip();
     else if (action === "stop") table.end("已结束讨论");
-    else if (action === "rename" && typeof text === "string" && text.trim()) {
-      table.r.title = text.trim().slice(0, 54);
-      table.save();
-    } else if (action === "pause" && ["busy", "wait"].includes(table.r.phase))
+    else if (action === "pause" && ["busy", "wait"].includes(table.r.phase))
       table.pause();
     else if (
       action === "freeze" &&
