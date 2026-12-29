@@ -345,6 +345,7 @@ test(
     );
     assert.match(await page.innerText("#usageBody"), /mock-grok/);
     assert.match(await page.innerText("#usageBody"), /mock-codex/);
+    assert.match(await page.innerText("#usageBody"), /缓存读取 30/);
     await page.click("#usagePanel .close");
     await page.click("#preferences");
     await page.uncheck("#chatWeb");

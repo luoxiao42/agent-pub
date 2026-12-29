@@ -3001,6 +3001,21 @@ async function refreshUsage() {
       const row = list.insertRow(),
         name = row.insertCell();
       name.append(el("b", r.member), el("small", r.model || "型号未返回"));
+      for (const [label, amount, calls] of [
+        ["缓存读取", r.cached, r.cacheCalls],
+        ["推理", r.reasoning, r.reasoningCalls],
+      ]) {
+        if (calls)
+          name.append(
+            el(
+              "small",
+              label +
+                " " +
+                fmt(amount) +
+                (calls < r.calls ? "（" + calls + " 次有明细）" : ""),
+            ),
+          );
+      }
       const values = [
         r.calls,
         r.reported ? r.input : null,

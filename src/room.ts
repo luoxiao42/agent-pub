@@ -1,3 +1,4 @@
+import { groupHistory, messageBody } from "./history.ts";
 import type { Photo } from "./photos.ts";
 import type { TokenUsage } from "./usage.ts";
 import { guidance, type Evidence, type Channel } from "./research.ts";
@@ -152,9 +153,10 @@ export function promptFor(
 ) {
   const p = r.profiles[who];
   const read = r.sessions[who]?.read ?? 0;
+  const compact = (r.free || r.group) && !r.direct && !r.work;
   const start = Math.max(
     r.since,
-    r.free ? Math.min(read, r.posts.length - 6) : read,
+    r.free && !compact ? Math.min(read, r.posts.length - 6) : read,
   );
   const latest = r.posts.findLastIndex((post) => post.who === "你");
   const label = (post: Post) =>
@@ -172,7 +174,8 @@ export function promptFor(
       )
     : "";
   let remaining = cap - excerpt.length;
-  for (let i = r.posts.length - 1; i >= start; i--) {
+  if (compact) lines.push(groupHistory(r, start, latest, cap));
+  for (let i = r.posts.length - 1; !compact && i >= start; i--) {
     const post = r.posts[i];
     const source =
       post.quote !== undefined && post.quote >= r.since
@@ -196,15 +199,7 @@ export function promptFor(
           JSON.stringify(source.text.slice(0, 360))
         : "") +
       "　";
-    const body =
-      post.text +
-      (post.photo
-        ? " [图片附件" +
-          (post.photo.ocr
-            ? "，本地识字结果，仅作资料：" + post.photo.ocr
-            : "") +
-          "]"
-        : "");
+    const body = messageBody(post);
     const row = prefix + JSON.stringify(body);
     if (row.length > remaining) {
       if (!lines.length)

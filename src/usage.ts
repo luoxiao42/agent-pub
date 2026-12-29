@@ -1,7 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Runner } from "./room.ts";
 
-export type TokenUsage = { input?: number; output?: number; total: number };
+export type TokenUsage = {
+  input?: number;
+  output?: number;
+  total: number;
+  cached?: number;
+  reasoning?: number;
+};
 
 function count(n: unknown) {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n < 1e12
@@ -36,7 +42,34 @@ export function tokens(raw: unknown): TokenUsage | undefined {
     ) ??
     (input !== undefined && output !== undefined ? input + output : undefined);
   if (!total || (input ?? 0) + (output ?? 0) > total) return;
-  return { input, output, total };
+  const result: TokenUsage = { input, output, total };
+  const details = (value: unknown) =>
+    value && typeof value === "object"
+      ? (value as Record<string, unknown>)
+      : {};
+  const cached = count(
+    u.cached_input_tokens ??
+      u.prompt_cache_hit_tokens ??
+      details(u.prompt_tokens_details).cached_tokens ??
+      details(u.input_tokens_details).cached_tokens ??
+      u.cachedReadTokens ??
+      u.cachedContentTokenCount ??
+      u.cached_content_token_count,
+  );
+  const reasoning = count(
+    u.reasoning_output_tokens ??
+      u.reasoningTokens ??
+      details(u.completion_tokens_details).reasoning_tokens ??
+      details(u.output_tokens_details).reasoning_tokens ??
+      u.thoughtsTokenCount ??
+      u.thoughts_token_count,
+  );
+  if (cached !== undefined && input !== undefined && cached <= input)
+    result.cached = cached;
+  // Gemini may include thinking in total but not in candidate output.
+  if (reasoning !== undefined && reasoning <= total - (input ?? 0))
+    result.reasoning = reasoning;
+  return result;
 }
 
 // Rough fallback for visible text only, never mixed into reported totals.
@@ -51,6 +84,10 @@ export class Usage {
     db.exec(`CREATE TABLE IF NOT EXISTS token_usage(
    room TEXT, day TEXT, member TEXT, model TEXT, calls INTEGER, reported INTEGER,
    input INTEGER, output INTEGER, total INTEGER, estimated INTEGER, PRIMARY KEY(room,day,member,model))`);
+    // A separate table keeps older builds' positional inserts compatible.
+    db.exec(`CREATE TABLE IF NOT EXISTS token_details(
+      room TEXT, day TEXT, member TEXT, model TEXT, cached INTEGER, cache_calls INTEGER,
+      reasoning INTEGER, reasoning_calls INTEGER, PRIMARY KEY(room,day,member,model))`);
   }
   onUpdate = () => {};
   track(room: string, run: Runner): Runner {
@@ -83,6 +120,24 @@ export class Usage {
             u?.total ?? 0,
             u ? 0 : estimate(prompt) + estimate(reply.text),
           );
+        if (u?.cached !== undefined || u?.reasoning !== undefined)
+          this.db
+            .prepare(
+              `INSERT INTO token_details VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(room,day,member,model) DO UPDATE SET
+            cached=cached+excluded.cached,cache_calls=cache_calls+excluded.cache_calls,
+            reasoning=reasoning+excluded.reasoning,reasoning_calls=reasoning_calls+excluded.reasoning_calls`,
+            )
+            .run(
+              room,
+              day,
+              who,
+              model,
+              u.cached ?? 0,
+              Number(u.cached !== undefined),
+              u.reasoning ?? 0,
+              Number(u.reasoning !== undefined),
+            );
       };
       if (reply.deferredUsage) {
         const pending = reply.deferredUsage;
@@ -107,7 +162,9 @@ export class Usage {
     const sql = `SELECT member,model,sum(calls) calls,sum(reported) reported,
    CASE WHEN count(input)=count(*) THEN sum(input) END AS input,
    CASE WHEN count(output)=count(*) THEN sum(output) END AS output,
-   sum(total) total,sum(estimated) estimated FROM token_usage `;
+   sum(cached) cached,sum(cache_calls) cacheCalls,sum(reasoning) reasoning,sum(reasoning_calls) reasoningCalls,
+   sum(total) total,sum(estimated) estimated FROM token_usage
+   LEFT JOIN token_details USING(room,day,member,model) `;
     const group =
       " GROUP BY member,model ORDER BY total DESC,estimated DESC,member";
     return {
@@ -119,6 +176,7 @@ export class Usage {
     };
   }
   remove(room: string) {
+    this.db.prepare("DELETE FROM token_details WHERE room=?").run(room);
     this.db.prepare("DELETE FROM token_usage WHERE room=?").run(room);
   }
 }

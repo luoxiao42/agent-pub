@@ -23,7 +23,13 @@ test("provider totals exclude duplicated cached and reasoning subtotals", () => 
       .map((x) => JSON.stringify(x))
       .join("\n"),
   );
-  assert.deepEqual(codex.usage, { input: 99, output: 12, total: 111 });
+  assert.deepEqual(codex.usage, {
+    input: 99,
+    output: 12,
+    total: 111,
+    cached: 70,
+    reasoning: 8,
+  });
   const gemini = decodeGemini(
     JSON.stringify({
       event: "result",
@@ -127,5 +133,60 @@ test("late usage is recorded once and cannot revive deleted rooms", async () => 
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(ledger.summary("a").all[0].total, 22);
   assert.equal(ledger.summary("b").room.length, 0);
+  db.close();
+});
+
+test("detail coverage does not change old totals or turn missing data into zero", async () => {
+  const db = new DatabaseSync(":memory:");
+  const usage = new Usage(db);
+  db.exec(
+    "INSERT INTO token_usage VALUES('a','2020-01-01','Example','',1,1,50,10,60,0)",
+  );
+  for (const raw of [
+    {
+      inputTokens: 50,
+      outputTokens: 10,
+      cachedReadTokens: 20,
+      reasoningTokens: 4,
+    },
+    {
+      promptTokenCount: 50,
+      candidatesTokenCount: 5,
+      totalTokenCount: 60,
+      thoughtsTokenCount: 5,
+      cachedContentTokenCount: 10,
+    },
+    { prompt_tokens: 50, completion_tokens: 10, prompt_cache_hit_tokens: 25 },
+    {
+      prompt_tokens: 50,
+      completion_tokens: 10,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens_details: { reasoning_tokens: 2 },
+    },
+    {
+      input_tokens: 50,
+      output_tokens: 10,
+      cached_input_tokens: 51,
+      reasoning_output_tokens: -5,
+    },
+  ]) {
+    await usage.track("a", async () => ({
+      text: "x",
+      id: "",
+      usage: tokens(raw),
+    }))("Example", "x", undefined, new AbortController().signal);
+  }
+  const row = usage.summary("a").all[0];
+  assert.equal(row.total, 360);
+  assert.equal(row.calls, 6);
+  assert.equal(row.cached, 55);
+  assert.equal(row.cacheCalls, 4);
+  assert.equal(row.reasoning, 11);
+  assert.equal(row.reasoningCalls, 3);
+  usage.remove("a");
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM token_details").get()?.n,
+    0,
+  );
   db.close();
 });

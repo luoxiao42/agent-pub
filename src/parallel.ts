@@ -1,4 +1,10 @@
-import { bubbles, choose, type Bubble } from "./free.ts";
+import {
+  bubbles,
+  choose,
+  freeBudget,
+  isReaction,
+  type Bubble,
+} from "./free.ts";
 import type { Evidence } from "./research.ts";
 import { mentions, type Table } from "./room.ts";
 
@@ -27,6 +33,7 @@ export class Parallel {
   waitingForPicture: string[] = [];
   order = 0;
   needsHuman = false;
+  focused = false;
   constructor(table: Table) {
     this.table = table;
   }
@@ -90,7 +97,13 @@ export class Parallel {
     r.until = 0;
     r.queue = [];
     // A group round has a fixed roster, even when someone mentions another member.
-    const photo = r.posts.at(-1)?.photo;
+    const last = r.posts.at(-1)!;
+    const photo = last.photo;
+    this.focused =
+      !opening &&
+      !all &&
+      !photo &&
+      (targets.length > 0 || isReaction(last.text));
     if (photo?.readers.length && !photo.ocr.trim()) {
       this.waitingForPicture = targets.filter(
         (a) => !photo.readers.includes(a),
@@ -102,7 +115,13 @@ export class Parallel {
     if (r.group || opening) return this.sync();
     const width = Math.min(
       r.left,
-      all ? r.members.length : Math.max(3, targets.length),
+      all
+        ? r.members.length
+        : this.focused
+          ? Math.max(1, targets.length)
+          : /大家|你们|各位/.test(last.text)
+            ? 3
+            : 2,
     );
     while (this.tasks.size < width) {
       if (!this.pick([])) break;
@@ -110,18 +129,22 @@ export class Parallel {
     if (!this.tasks.size) return this.table.end("大家都在潜水，试试 @ 点名");
     this.sync();
   }
-  pick(tags: string[]) {
+  pick(tags: string[], invited = false) {
     const r = this.r;
     if (r.left <= this.tasks.size || r.phase === "paused") return false;
     const last = r.posts.at(-1)!;
     const members = r.members.filter(
       (a) =>
         a !== last.who &&
+        (last.who === "你" || !this.focused || tags.includes(a)) &&
         !this.tasks.has(a) &&
         !this.failed.has(a) &&
         this.attempted.get(a) !== r.posts.length,
     );
-    const who = choose({ ...r, members }, tags, this.table.random);
+    // Count in-flight requests too. Each new reply gets at most one
+    // chance to wake another listener, including while bubbles interleave.
+    const left = invited ? freeBudget : r.left - this.tasks.size;
+    const who = choose({ ...r, members, left }, tags, this.table.random);
     if (!who) return false;
     this.launch(who);
     return true;
@@ -193,8 +216,8 @@ export class Parallel {
       r = this.r;
     const part = task.parts.shift();
     if (!part) {
-      delete r.sessions[who];
       if (task.error) {
+        delete r.sessions[who];
         this.failed.add(who);
         this.errors.push(who + " · " + task.error);
       }
@@ -233,13 +256,14 @@ export class Parallel {
     const tags = part ? mentions(r, part.text) : [];
     if (
       part &&
+      !task.opening &&
       (task.sent === 1 || tags.length) &&
       [...this.tasks.values()].filter((t) => !t.ready).length < 3
     )
       this.pick(tags);
     // Listeners start together once the host has actually asked the question.
     if (part && task.opening && task.sent === 1) {
-      while (this.tasks.size < 3 && this.pick([])) {}
+      while (this.tasks.size < 3 && this.pick(tags, true)) {}
     }
     this.advance();
   }
@@ -251,7 +275,7 @@ export class Parallel {
       const note = this.needsHuman ? "等待你决定" : "本轮结束";
       return this.table.end([note, ...this.errors].join(" · "));
     }
-    if (!this.tasks.size && !this.pick([])) {
+    if (!this.tasks.size) {
       return this.table.end(
         this.errors.join(" · ") ||
           (r.left ? "大家暂时聊完了" : "自由群聊已达本轮上限"),

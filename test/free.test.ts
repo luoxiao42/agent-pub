@@ -48,7 +48,9 @@ test("free: first ready wins, replies interleave, quotes use launch history", as
     r.posts.map((p) => p.text),
     ["@Codex @Grok 在吗", "嗯", "哈哈", "等下"],
   );
-  assert.match(promptFor(r, "Codex"), /#1 · "群主"/);
+  assert.match(promptFor({ ...r, sessions: {} }, "Codex"), /#1 · "群主"/);
+  assert.equal(promptFor(r, "Codex").match(/在吗/g)?.length, 1);
+  assert.match(promptFor(r, "Codex"), /#2 · "Grok"/);
   assert.doesNotMatch(promptFor(r, "Codex"), /现在轮到你/);
   t.end("done");
 });
@@ -60,7 +62,7 @@ test("free: pause buffers finished tasks, resumes in completion order, new input
   const signals: AbortSignal[] = [];
   t.run = async (_who, _prompt, _id, signal) =>
     pending[signals.push(signal) - 1].promise;
-  t.send("在吗", "free");
+  t.send("大家在吗", "free");
   await tick();
   t.pause();
   pending[1].resolve({ id: "B", text: "先到|||不再发" });
@@ -112,7 +114,8 @@ test("free: silent members never appear or get polled twice on unchanged input",
   await tick();
   await t.start();
   await t.start();
-  assert.deepEqual(calls, ["Gemini", "Grok", "Codex"]);
+  assert.deepEqual(calls, ["Gemini", "Grok"]);
+  assert.equal(r.sessions.Gemini?.read, 1);
   assert.equal(r.posts.length, 1);
   assert.equal(r.phase, "idle");
 });
@@ -129,7 +132,7 @@ test("free: zero talk, explicit mentions, cooldown, quiet stop and profile valid
   r.profiles.Grok.talk = 100;
   r.left = 4;
   assert.equal(
-    choose(r, [], () => 0.7),
+    choose(r, [], () => 0.35),
     "Grok",
   );
   r.left = 1;
@@ -144,8 +147,9 @@ test("free: zero talk, explicit mentions, cooldown, quiet stop and profile valid
 test("free: cap model calls, even with consecutive bubbles", async (ctx) => {
   ctx.mock.timers.enable({ apis: ["setTimeout"] });
   const { t, r, calls } = setup(
-    Array.from({ length: 6 }, (_, i) => i + "|||嗯"),
+    Array.from({ length: 6 }, (_, i) => i + "|||嗯 @Grok @Gemini @Codex"),
   );
+  t.random = () => 0;
   t.send("开始", "free");
   await tick();
   for (let i = 0; i < 6; i++) {
@@ -172,7 +176,7 @@ test("free: no invalid, future or forgotten quotes, at most three bubbles", () =
     ],
   );
 });
-test("free: three concurrent by default, @全体 expands, skip targets only one", async () => {
+test("free: two concurrent by default, @全体 expands, skip targets only one", async () => {
   const { r, t } = setup([]);
   r.members.push("extra");
   r.profiles.extra = { ...r.profiles.Grok, alias: "四号" };
@@ -183,15 +187,15 @@ test("free: three concurrent by default, @全体 expands, skip targets only one"
   };
   t.send("随便聊", "free");
   await tick();
-  assert.equal(r.active.length, 3);
+  assert.equal(r.active.length, 2);
   t.send("@全体 来聊", "free");
   await tick();
-  assert.ok(runs.slice(0, 3).every((s) => s.aborted));
+  assert.ok(runs.slice(0, 2).every((s) => s.aborted));
   assert.equal(r.active.length, 4);
   t.skip();
   assert.equal(r.active.length, 3);
-  assert.ok(runs[3].aborted);
-  assert.ok(runs.slice(4).every((s) => !s.aborted));
+  assert.ok(runs[2].aborted);
+  assert.ok(runs.slice(3).every((s) => !s.aborted));
   t.end("结束");
   assert.ok(runs.every((s) => s.aborted));
 });
@@ -211,5 +215,33 @@ test("invited host opens alone before the rest hear the question", async () => {
   await tick();
   assert.equal(r.posts[1].who, "Grok");
   assert.deepEqual(new Set(calls.slice(1)), new Set(["Codex", "Gemini"]));
+  assert.equal(r.phase, "idle");
+});
+
+test("free: one listener for reactions, named and quoted replies; an explicit handoff still works", async () => {
+  for (const message of ["哈哈哈！", "收到", "谢谢大家", "@Grok 问个事"]) {
+    const { t, calls } = setup(["收到"]);
+    t.send(message, "free");
+    await tick();
+    assert.equal(calls.length, 1);
+    if (message.startsWith("@")) assert.equal(calls[0], "Grok");
+    t.send("展开说", "free", 1);
+    await tick();
+    assert.deepEqual(calls, [calls[0], calls[0]]);
+  }
+  const { t, calls } = setup(["问问 @Gemini", "好的"]);
+  t.send("@Grok 你说呢", "free");
+  await tick();
+  assert.deepEqual(calls, ["Grok", "Gemini"]);
+});
+
+test("free: local stop isn't retried when the last task finishes", async () => {
+  const { t, r, calls } = setup(["一", "二"]);
+  let draws = 0;
+  t.random = () => (++draws <= 4 ? 0.99 : 0);
+  t.send("真的吗？", "free");
+  await tick();
+  assert.equal(draws, 4);
+  assert.equal(calls.length, 2);
   assert.equal(r.phase, "idle");
 });

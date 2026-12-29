@@ -2,6 +2,13 @@ import type { Room } from "./room.ts";
 import type { Profile } from "./profiles.ts";
 
 export const freeBudget = 6;
+// Only standalone reactions. A short question or an instruction still gets peers.
+export function isReaction(text: string) {
+  return /^(?:哈+|嘿嘿+|呵呵+|嗯+|哦+|好[的呀啊吧]?|收到|谢谢(?:大家)?|辛苦了|笑死我了|ok|thanks|[😂🤣👍❤️🙏]+)[！!。～~…\s]*$/iu.test(
+    text.trim(),
+  );
+}
+
 const hooks: Partial<Record<Profile["role"], [RegExp, string]>> = {
   Grok: [
     /明明|居然|凭什么|竟然|不是|漏洞|偷偷|？/,
@@ -55,8 +62,13 @@ export function choose(
       (x) => x.weight > 0 && (x.a !== last.who || recent.at(-2)?.who !== x.a),
     );
   if (!pool.length || (pool.length === 1 && pool[0].a === last.who)) return;
-  const quiet = last.who === "你" || r.left > 3 ? 0 : (4 - r.left) * 12;
-  let roll = random() * (quiet + pool.reduce((sum, x) => sum + x.weight, 0));
+  // Include a local stop in the same draw. A larger roster should not
+  // make the conversation run to its hard limit on almost every message.
+  const weight = pool.reduce((sum, x) => sum + x.weight, 0);
+  const keepGoing =
+    last.who === "你" ? 1 : [0, 0.1, 0.2, 0.35, 0.5, 0.7, 1][r.left];
+  if (!keepGoing) return;
+  let roll = (random() * weight) / keepGoing;
   for (const { a, weight } of pool) if ((roll -= weight) < 0) return a;
 }
 
