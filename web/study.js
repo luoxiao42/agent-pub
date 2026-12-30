@@ -10,7 +10,7 @@ if (!inPanel)
  <div class="shelfPage"><div class="kicker">AGENT PUB　/　书房</div><h1>我的书房</h1>
  <div class="bookBar"><div id="bookTabs"></div><input type="search" id="findBook" maxlength="500" placeholder="搜索标题、正文、素材和批注…" aria-label="搜索文章"></div><div id="bookNotice" role="status" hidden></div><div id="bookList"></div></div></div>
  <div id="studio" hidden>
- <div class="bookBar" id="studyTop"><button id="shelf">‹ 书架</button><button id="toPub">回酒馆</button><button id="beside">边聊边写</button><button id="focusBook" aria-pressed="false">专注写作</button><span class="grow"></span><button id="saveBook">已保存</button><button id="starBook" title="收藏"></button>
+ <div class="bookBar" id="studyTop"><button id="shelf">‹ 书架</button><button id="toPub">回酒馆</button><button id="focusBook" aria-pressed="false">专注写作</button><span class="grow"></span><button id="beside" aria-expanded="false">聊天</button><button id="saveBook">已保存</button><button id="starBook" title="收藏"></button>
  <select id="bookMenu" aria-label="文稿操作"><option value="">更多</option><option value="cover">添加或更换封面</option><option value="notes">素材与批注</option><option value="rooms">关联话题</option><option value="versions">历史版本</option><option value="published">标记 / 取消已发表</option><option value="group">发群里听意见</option><option value="export">下载 Markdown</option><option value="html">下载图文网页</option><option value="trash">移到回收站</option></select>
  <button id="reviewArticle">全文审稿</button><button id="studyPhone">手机预览</button><button class="ink" id="toX">𝕏 排版</button></div>
  <div id="bookTools"></div>
@@ -27,9 +27,7 @@ if (!inPanel)
  <small id="queueHint"></small><label><input type="checkbox" id="onePara"> 每段单独复制</label><div id="steps"></div><div class="bookBar"><button id="prevStep">上一步</button><button id="copyStep" class="ink">复制当前</button><button id="nextStep">复制下一项</button></div><button id="allText">一次复制正文（不含图片）</button><small id="copyStatus" role="status"></small></div>`;
     document.body.append(root);
     const q = (s) => root.querySelector("#" + s);
-    matchMedia("(max-width:900px)").addEventListener("change", (e) => {
-      if (e.matches) split(false);
-    });
+
     const studio = q("studio"),
       scroll = q("bookScroll"),
       margin = q("marginBook"),
@@ -134,6 +132,10 @@ if (!inPanel)
     function data() {
       return {
         ...book.data,
+        // Reconnect late replies to their original ranges after leaving a draft.
+        pendingReads: [...turns]
+          .filter(([, t]) => t.book === book)
+          .map(([key, { room, ref }]) => ({ key, room, ref })),
         bodyOnly: true,
         title: title.value,
         doc: ed.getJSON(),
@@ -201,11 +203,104 @@ if (!inPanel)
       if (changed !== saved) flush().catch(() => {});
     });
     saveLabel.onclick = flush;
-    function split(on) {
+    const direct = $("#bookDirect"),
+      chatBar = $("#bookChatBar");
+    let readerList = "",
+      composingBook,
+      queued;
+    const turns = new Map();
+    function active(room) {
+      return (
+        !root.hidden &&
+        !studio.hidden &&
+        root.classList.contains("split") &&
+        room === (sideId || id)
+      );
+    }
+    function chatControls() {
+      if (!snapshot) return;
+      const open = root.classList.contains("split");
+      chatBar.hidden = !open;
+      q("beside").textContent = open ? "收起聊天" : "聊天";
+      q("beside").setAttribute("aria-expanded", String(open));
+      const people = Object.keys(snapshot.versions)
+        .filter((a) => snapshot.versions[a])
+        .map((a) => [a, current()?.profiles[a]?.alias || a]);
+      const groupName = "群聊 · " + (current()?.title || "当前话题");
+      const key = JSON.stringify([groupName, people]);
+      if (key !== readerList) {
+        readerList = key;
+        direct.replaceChildren(
+          new Option(groupName, ""),
+          ...people.map(([a, name]) => new Option("私聊 · " + name, a)),
+        );
+      }
+      direct.value = sideId
+        ? rooms.find((r) => r.id === sideId)?.direct || ""
+        : "";
+      refreshClip();
+    }
+    function refreshClip() {
+      refreshBookQuote();
+      panel?.contentWindow?.privateView?.refreshBookQuote();
+    }
+    function split(on, suspend = false) {
+      if (on) margin.hidden = true;
+      if (!on && !suspend) {
+        queued = null;
+        cancelDraft();
+      }
       root.classList.toggle("split", on);
       document.body.classList.toggle("withStudy", on);
-      q("beside").textContent = on ? "收起聊天" : "边聊边写";
+      if (!on && !suspend && sideId) closePrivate();
+      chatControls();
     }
+    function privateClosed() {
+      if (!root.hidden && root.classList.contains("split")) split(false);
+    }
+    async function openChat() {
+      if (current()?.work || current()?.archived) {
+        const normal = rooms.find((r) => !r.work && !r.direct && !r.archived);
+        const target = normal?.id || (await act("new"));
+        if (root.hidden || studio.hidden) return;
+        select(target);
+      }
+      split(true);
+    }
+    direct.onchange = async () => {
+      const who = direct.value,
+        source = book;
+      const previous = composingBook;
+      const carry =
+        previous && !previous.manual
+          ? {
+              kind: previous.kind,
+              text: sideId ? undefined : previous.field.value,
+            }
+          : null;
+      cancelDraft();
+      try {
+        if (!who) {
+          closePrivate();
+          await openChat();
+        } else await privateChat(who, direct);
+        if (
+          root.hidden ||
+          studio.hidden ||
+          source !== book ||
+          root.classList.contains("focused")
+        ) {
+          if (sideId) closePrivate();
+          return;
+        }
+        if (who && !sideId) return;
+        if (carry) queued = carry;
+        split(true);
+        if (!who) input.focus();
+      } finally {
+        chatControls();
+      }
+    };
     const focusButton = q("focusBook");
     let restoreSplit = false;
     function focusMode(on) {
@@ -213,11 +308,15 @@ if (!inPanel)
       quick.hidden = true;
       if (on) {
         restoreSplit = root.classList.contains("split");
-        split(false);
+        split(false, true);
       } else if (restoreSplit && !matchMedia("(max-width:900px)").matches) {
         split(true);
+      } else {
+        cancelDraft();
+        if (sideId) closePrivate();
       }
       root.classList.toggle("focused", on);
+
       focusButton.textContent = on ? "退出专注" : "专注写作";
       focusButton.setAttribute("aria-pressed", String(on));
       focusButton.title = on ? "退出专注（Esc）" : "收起聊天、侧栏和工具栏";
@@ -261,7 +360,14 @@ if (!inPanel)
     }
     $("#studyOpen").onclick = resume;
     q("leaveShelf").onclick = q("toPub").onclick = leave;
-    q("beside").onclick = () => split(!root.classList.contains("split"));
+    q("beside").onclick = async () => {
+      if (root.classList.contains("split")) split(false);
+      else {
+        await openChat();
+        input.focus();
+      }
+    };
+    $("#closeBookChat").onclick = () => split(false);
     async function shelf() {
       if (uploading || asking)
         return alert("请等图片或书房回复处理完，也可以先回酒馆");
@@ -484,9 +590,9 @@ if (!inPanel)
     quick.hidden = true;
     studio.append(quick);
     for (const [label, action] of [
-      ["润色选段", () => ask("润色")],
-      ["换个说法", () => ask("改写")],
-      ["听听意见", () => ask("聊聊")],
+      ["润色选段", () => compose("润色")],
+      ["改写", () => compose("改写")],
+      ["聊聊", () => compose("聊聊")],
       ["稍后再想", later],
     ]) {
       const b = btn(label, () => {
@@ -549,7 +655,8 @@ if (!inPanel)
       true,
     );
     function update() {
-      if (!margin.hidden) syncTarget?.();
+      if (mode) syncTarget?.();
+      if (root.classList.contains("split")) refreshClip();
       requestAnimationFrame(floatTools);
       const len = plain(ed.state.doc).trim().length;
       q("bookCount").textContent =
@@ -566,7 +673,7 @@ if (!inPanel)
         ed.state.selection.node?.type.name === "image"
           ? "问图"
           : ed.state.selection.empty
-            ? "邀请读者"
+            ? "聊聊"
             : "聊聊选段";
     }
     function paintCover() {
@@ -623,6 +730,7 @@ if (!inPanel)
         mode = "";
         ed?.destroy();
         book = next;
+        chatControls();
         showDone = false;
         anchors.clear();
         syncTarget = null;
@@ -733,6 +841,19 @@ if (!inPanel)
           } else insertText(text);
         }
         changed = saved = 0;
+        turns.clear();
+        for (const { key, room, ref } of book.data.pendingReads || []) {
+          if (
+            !rooms.some(
+              (r) =>
+                r.id === room && r.posts.some((p) => p.studyTurn?.key === key),
+            )
+          )
+            continue;
+          turns.set(key, { room, ref, book });
+          anchors.add(ref);
+        }
+        observeReplies();
         if (key) localStorage.setItem("lastBook", book.id);
         const savedPos = JSON.parse(
           localStorage.getItem("reading:" + book.id) || "null",
@@ -868,10 +989,11 @@ if (!inPanel)
         })
         .run();
     });
-    tool("邀请读者", "只有发送后才会交给所选成员", () => ask("聊聊")).id =
+    tool("聊聊", "只有发送后才会交给所选成员", () => compose("聊聊")).id =
       "selAction";
-    tool("润色", "预览改稿", () => ask("润色"));
-    tool("帮写", "从光标处接着写", () => ask("帮写"));
+    tool("润色", "预览改稿", () => compose("润色"));
+    tool("改写", "换个说法", () => compose("改写"));
+    tool("帮写", "从光标处接着写", () => compose("帮写"));
     function later() {
       quick.hidden = true;
       const ref = excerpt();
@@ -1052,6 +1174,7 @@ if (!inPanel)
     q("studyPhone").onclick = () =>
       preview(!root.classList.contains("preview"));
     function side(label) {
+      if (root.classList.contains("split")) split(false);
       quick.hidden = true;
       preview(false);
       mode = label;
@@ -1059,9 +1182,8 @@ if (!inPanel)
       const h = el("div", "", "bookBar");
       h.append(
         el("b", label, "grow"),
-        btn("×", () => {
+        btn("收起", () => {
           margin.hidden = true;
-          mode = "";
         }),
       );
       syncTarget = null;
@@ -1077,7 +1199,7 @@ if (!inPanel)
         image: node?.type.name === "image" ? node.attrs.src : "",
       };
     }
-    async function group(ref = excerpt(), question = "") {
+    async function group(ref = excerpt()) {
       if (ref.image) return alert("群聊只发送文字，请选择文字后再分享");
       const text =
         ref.text || [title.value, plain(ed.state.doc)].join("\n").trim();
@@ -1097,7 +1219,6 @@ if (!inPanel)
         },
         ref.text ? "选段" : "全文",
       );
-      if (question) $("#articleQuestion").value = question;
     }
     function item(text, actions = []) {
       const d = el("div", "", "bookCard");
@@ -1188,49 +1309,7 @@ if (!inPanel)
           }),
         );
         if (["润色", "改写"].includes(n.kind) && !n.truncated)
-          actions.unshift(
-            btn("替换选段", () => {
-              if (!located(n))
-                return alert("原文已变化，未替换。可选择手动插入。");
-              const start = ed.state.doc.resolve(n.from),
-                end = ed.state.doc.resolve(n.to);
-              if (
-                !start.sameParent(end) ||
-                n.reply.includes("\n") ||
-                start.parent.type.name === "codeBlock"
-              ) {
-                if (!confirm("跨段替换可能改变格式，确认替换？")) return;
-                ed.commands.setTextSelection({ from: n.from, to: n.to });
-                insertText(n.reply);
-                return;
-              }
-              const marks = start.marksAcross(end) || [];
-              let mixed = false;
-              ed.state.doc.nodesBetween(n.from, n.to, (node) => {
-                if (
-                  node.isText &&
-                  (node.marks.length !== marks.length ||
-                    !node.marks.every((m) => m.isInSet(marks)))
-                )
-                  mixed = true;
-              });
-              if (
-                mixed &&
-                !confirm(
-                  "选段含多种格式，替换可能移除局部样式或链接。仍要替换？",
-                )
-              )
-                return;
-              ed.view.dispatch(
-                ed.state.tr.replaceWith(
-                  n.from,
-                  n.to,
-                  ed.schema.text(n.reply, marks),
-                ),
-              );
-              ed.view.focus();
-            }),
-          );
+          actions.unshift(btn("替换选段", () => replaceNote(n)));
       }
       actions.push(
         btn(n.done ? "重新打开" : "标为已解决", () => {
@@ -1265,262 +1344,351 @@ if (!inPanel)
       appendReply(reply, n.reply);
       header.append(reply);
     }
-    function ask(kind) {
-      const ref = excerpt();
-      if (kind === "润色" && !ref.text) return alert("先选中要润色的文字");
-      side(kind);
-
-      const members = el("div", "", "readers");
-      for (const [who, version] of Object.entries(snapshot.versions)) {
-        if (!version || (ref.image && !snapshot.vision.includes(who))) continue;
-        const label = el("label", ""),
-          box = el("input", "");
-        box.type = "checkbox";
-        box.value = who;
-        box.checked = !members.children.length;
-        label.append(box, current()?.profiles[who]?.alias || who);
-        members.append(label);
+    function replaceNote(n) {
+      if (!located(n)) return alert("原文已变化，未替换。可选择手动插入。");
+      const start = ed.state.doc.resolve(n.from),
+        end = ed.state.doc.resolve(n.to);
+      if (
+        !start.sameParent(end) ||
+        n.reply.includes("\n") ||
+        start.parent.type.name === "codeBlock"
+      ) {
+        if (!confirm("跨段替换可能改变格式，确认替换？")) return;
+        ed.commands.setTextSelection({ from: n.from, to: n.to });
+        insertText(n.reply);
+        return true;
       }
-      const question = el("textarea", "");
-      question.rows = 4;
-      question.value =
-        kind === "改写"
-          ? "意思不变，换一种自然的说法，只给出改写后的选段。"
-          : kind === "润色"
-            ? "保留我的语气，只润色选段，直接给出改后文字。"
-            : kind === "帮写"
-              ? "在光标处接着写一段，只给出新增正文。"
-              : ref.image
-                ? "看看这张图，有什么值得写进文章？"
-                : "读到这里，你怎么看？先别改稿。";
-      const clearQuestion = draftField(question, kind);
-      const full = el("input", "");
-      full.type = "checkbox";
-      full.checked = !ref.text && !ref.image && kind !== "帮写";
-      const label = el("label", "");
-      label.append(full, " 附全文和标题");
-      const previous = el("details", ""),
-        choices = el("div", "");
-      previous.append(el("summary", "附上旧作作参考…"), choices);
-      previous.ontoggle = async () => {
-        if (!previous.open || choices.children.length) return;
-        const search = el("input", "");
-        search.type = "search";
-        search.placeholder = "搜索旧作正文…";
-        const hits = el("div", "");
-        choices.append(search, hits);
-        const rows = (await api("list", { q: "" })).filter(
-          (r) => r.id !== book.id,
-        );
-        for (const row of rows) {
-          const box = el("input", "");
-          box.type = "checkbox";
-          box.value = row.id;
-          const name = el("label", "");
-          name.append(box, row.title || row.preview.slice(0, 25) || "无题");
-          hits.append(name);
-        }
-        if (!rows.length) hits.textContent = "暂无其他文章";
-        search.oninput = async () => {
-          const value = search.value,
-            ids = new Set((await api("list", { q: value })).map((r) => r.id));
-          if (search.value === value)
-            for (const name of hits.children)
-              name.hidden =
-                !name.firstChild.checked && !ids.has(name.firstChild.value);
-        };
-      };
-      const hint = el("small", "");
-      const previewText = el("div", "", "bookCard");
-      previewText.setAttribute("aria-live", "polite");
-      let scoped = !!(ref.text || ref.image),
-        busy = false,
-        shown = ref;
-      const share = btn("", () => {
-        const current = syncTarget();
-        if (current) group(current, question.value);
+      const marks = start.marksAcross(end) || [];
+      let mixed = false;
+      ed.state.doc.nodesBetween(n.from, n.to, (node) => {
+        if (
+          node.isText &&
+          (node.marks.length !== marks.length ||
+            !node.marks.every((m) => m.isInSet(marks)))
+        )
+          mixed = true;
       });
-      // Keep the form live until send. Only submitted requests become tracked anchors.
-      const send = btn("请他们看看", async () => {
-        const ref = syncTarget();
-        if (!ref || busy) return;
-        const targets = [...members.querySelectorAll(":checked")].map(
-          (b) => b.value,
-        );
-        if ((ref.text && !located(ref)) || ref.from > ed.state.doc.content.size)
-          return alert("选段已变化，请重新选择");
-        if (!targets.length || !question.value.trim())
-          return alert("请选择成员并填写问题");
-        let context =
-          (full.checked ? title.value + "\n" + ed.getText() + "\n" : "") +
-          (ref.text
-            ? "选段：" + ref.text
-            : kind === "帮写"
-              ? ed.state.doc.textBetween(
-                  Math.max(0, ref.from - 1200),
-                  ref.from,
-                  "\n",
-                )
-              : "");
-        const request = question.value.trim();
-        busy = send.disabled = true;
-        asking++;
-        anchors.add(ref);
-        const status = el("small", "等回复中…");
-        margin.append(status);
-        const controller = new AbortController(),
-          stop = btn("停止", () => controller.abort());
-        margin.append(stop);
-        try {
-          for (const input of choices.querySelectorAll(":checked")) {
-            const { data: old } = await api("read", { id: input.value });
-            context +=
-              "\n参考旧作：" +
-              old.title +
-              "\n" +
-              ed.schema
-                .nodeFromJSON(old.doc)
-                .textBetween(
-                  0,
-                  ed.schema.nodeFromJSON(old.doc).content.size,
-                  "\n",
-                );
-          }
-          if (context.length > 100000)
-            throw Error("本轮材料超过十万字符，请减少附带的旧作");
-          const image = ref.image
-            ? (
-                await asData(
-                  await raster(
-                    await (await fetch(ref.image)).blob(),
-                    "image/jpeg",
-                    1500,
-                  ),
-                )
-              ).split(",")[1]
-            : undefined;
-          await Promise.all(
-            targets.map(async (who) => {
-              try {
-                const result = await api(
-                  "ask",
-                  {
-                    who,
-                    question: request,
-                    context,
-                    image,
-                    persona: current()?.profiles[who]?.role || "普通",
-                  },
-                  controller.signal,
-                );
-                const n = {
-                  ...ref,
-                  who,
-                  kind,
-                  reply: result.text,
-                  question: request,
-                  truncated: result.truncated,
-                };
-                if (send.isConnected && question.value.trim() === request)
-                  clearQuestion();
-                book.data.notes.unshift(n);
-                mark();
-                if (
-                  mode === kind &&
-                  send.isConnected &&
-                  ((!shown.text && !shown.image) || sameRange(shown, n))
-                ) {
-                  reaction(n);
-                  if (result.truncated) item("本条回复未完整返回");
-                }
-              } catch (e) {
-                if (mode === kind && send.isConnected)
-                  item(who + " · " + e.message);
-              }
-            }),
-          );
-        } finally {
-          anchors.delete(ref);
-          asking--;
-          busy = false;
-          if (send.isConnected && !margin.hidden) syncTarget?.();
-          status.remove();
-          stop.remove();
-        }
-      });
-      send.className = "ink";
-      margin.append(
-        members,
-        hint,
-        previewText,
-        question,
-        label,
-        previous,
-        send,
-        share,
-        el(
-          "small",
-          "各自独立阅读，回复保存在这篇文章。群聊另行确认，仅发文字。",
-        ),
+      if (
+        mixed &&
+        !confirm("选段含多种格式，替换可能移除局部样式或链接。仍要替换？")
+      )
+        return;
+      ed.view.dispatch(
+        ed.state.tr.replaceWith(n.from, n.to, ed.schema.text(n.reply, marks)),
       );
-      function sameRange(a, b) {
-        return (
-          a.from === b.from &&
-          a.to === b.to &&
-          a.text === b.text &&
-          a.image === b.image
-        );
+      ed.view.focus();
+      return true;
+    }
+    function hasRequest(doc, room) {
+      return (
+        active(room) &&
+        composingBook?.doc === doc &&
+        composingBook.room === room
+      );
+    }
+    function cancelDraft(sent = false) {
+      const d = composingBook;
+      if (!d) return;
+      composingBook = null;
+      d.field.placeholder = d.placeholder;
+      if (!d.manual) {
+        if (sent) scratch.delete(d.key);
+        else scratch.set(d.key, d.field.value);
+        d.field.value = d.before;
+      } else if (sent) d.field.value = "";
+      if ($("#bookExtras").open) $("#bookExtras").close();
+      refreshClip();
+    }
+    function refreshComposer(doc, room) {
+      const on = active(room);
+      if (!on && !doc.body.classList.contains("bookChat")) return;
+      const get = (name) => doc.getElementById(name);
+      doc.body.classList.toggle("bookChat", on);
+      get("bookPlus").hidden = !on;
+      const ref = on && ed && !ed.isDestroyed ? excerpt() : null;
+      if (ref && queued) {
+        const { kind, manual, text } = queued;
+        queued = null;
+        const field = doc.querySelector("form textarea");
+        const key = JSON.stringify([scratchKey, room, kind]);
+        const before = field.value;
+        const prompt = {
+          润色: "保留我的语气，只润色选段，直接给出改后文字。",
+          改写: "意思不变，换一种自然的说法，只给出改写后的选段。",
+          帮写: "在光标处接着写一段，只给出新增正文。",
+          聊聊: "",
+        }[kind];
+        if (!manual) field.value = text ?? scratch.get(key) ?? prompt;
+        composingBook = {
+          room,
+          doc,
+          key,
+          field,
+          before,
+          placeholder: field.placeholder,
+          kind,
+          manual,
+          ref,
+          scoped: !!ref.text,
+          full: false,
+          old: new Map(),
+        };
+        field.placeholder =
+          kind === "聊聊" ? "想听听哪方面的意见？" : "想怎么写？";
+        field.focus();
       }
-      function showHistory(current) {
-        for (const card of margin.querySelectorAll(".bookCard"))
-          if (card !== previewText) card.remove();
-        for (const note of book.data.notes)
-          if (
-            current.text &&
-            !note.done &&
-            located(note) &&
-            note.from === current.from &&
-            note.to === current.to &&
-            note.text === current.text
-          )
-            reaction(note);
+      const d = hasRequest(doc, room) ? composingBook : null;
+      doc.body.classList.toggle("bookRequest", !!d);
+      get("studyContext").hidden = !d;
+      get("bookQuote").hidden = !ref?.text || !!d;
+      get("bookQuote").textContent = ref?.text
+        ? "＋ 引用选段 · " + shortQuote(ref.text)
+        : "";
+      if (get("send").textContent !== (d ? "提交" : "↑"))
+        get("send").textContent = d ? "提交" : "↑";
+      get("send").setAttribute("aria-label", d ? "提交" : "发送");
+      for (const button of doc.querySelectorAll(".adoptWriting")) {
+        const n = on && findNote(button.dataset.key, button.dataset.who);
+        button.hidden =
+          !n || n.adopted || !["润色", "改写", "帮写"].includes(n.kind);
+        if (!button.hidden)
+          button.textContent = n.kind === "帮写" ? "插入正文" : "采纳修改";
       }
-      syncTarget = () => {
-        const current = excerpt();
-        const changed = !sameRange(shown, current);
-        const switchedMedia = !!current.image !== !!ref.image;
-        const empty = !current.text && !current.image;
-        const blocked = switchedMedia || (empty && scoped);
-        if (!empty && changed) {
-          full.checked = false;
-          showHistory(current);
+      if (!d || !ref) {
+        if (get("send").dataset.writing) {
+          get("send").disabled =
+            !online || !!rooms.find((r) => r.id === room)?.permissions?.pending;
+          delete get("send").dataset.writing;
         }
-        if (!empty) scoped = true;
-        shown = current;
-        hint.textContent = blocked
-          ? empty
-            ? "已取消选段，请重新选择"
-            : "材料类型已切换，请重新点问图或聊聊选段"
-          : current.image
-            ? "发送当前选中的图片"
-            : current.text
-              ? "发送选段 · " + current.text.length + " 字符"
-              : kind === "帮写"
-                ? "发送光标前 1200 字符"
-                : "仅发问题或勾选附全文";
-        previewText.hidden = !current.text;
-        if (changed || !previewText.childNodes.length)
-          previewText.replaceChildren(
-            ...(current.text ? [foldedQuote(current.text)] : []),
-          );
-        send.disabled = busy || blocked;
-        share.hidden = !!current.image || !!ref.image;
-        share.disabled = blocked;
-        share.textContent = scoped ? "发选段到群聊…" : "发全文到群聊…";
-        return blocked ? null : current;
+        return;
+      }
+      get("send").dataset.writing = "1";
+      if (
+        ref.text !== d.ref.text ||
+        ref.from !== d.ref.from ||
+        ref.to !== d.ref.to
+      ) {
+        if (ref.text) d.scoped = true;
+        if (d.scoped) {
+          d.full = false;
+          d.old.clear();
+        }
+        d.ref = ref;
+      }
+      d.invalid = !!ref.image || (d.scoped && !ref.text);
+      const chip = get("bookMaterial");
+      chip.textContent = [
+        d.kind,
+        d.invalid
+          ? "选段已取消，请重新选择"
+          : ref.text
+            ? shortQuote(ref.text)
+            : d.kind === "帮写"
+              ? "光标前文"
+              : "",
+        d.full ? "附全文" : "",
+        d.old.size ? d.old.size + " 篇旧作" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      chip.title = ref.text || "附加材料";
+      get("send").disabled =
+        d.invalid ||
+        !online ||
+        !!rooms.find((r) => r.id === room)?.permissions?.pending;
+      get("writingAudience").textContent =
+        (room === sideId
+          ? "仅发给当前私聊对象"
+          : "群内可见 · @ 指定读者，默认全群各答一次") + " · 不联网";
+    }
+    async function compose(kind, manual = false) {
+      const ref = excerpt();
+      if (["润色", "改写"].includes(kind) && !ref.text)
+        return alert("先选中要修改的文字");
+      const source = book;
+      if (composingBook?.kind === kind && !manual && !ref.image) {
+        refreshClip();
+        composingBook.field.focus();
+        return;
+      }
+      cancelDraft();
+      quick.hidden = true;
+      if (!active(sideId || id)) await openChat();
+      if (!active(sideId || id) || source !== book) return;
+      if (ref.image) {
+        const room = sideId || id;
+        const blob = await (await fetch(ref.image)).blob();
+        if (active(room) && source === book && excerpt().image === ref.image) {
+          if (sideId) await panel.contentWindow.privateView.attachPhoto(blob);
+          else await attachPhoto(blob);
+        }
+        return;
+      }
+      queued = { kind, manual };
+      refreshClip();
+    }
+    async function extras() {
+      if (!composingBook) await compose("聊聊", true);
+      const d = composingBook;
+      if (!d) return;
+      const dialog = $("#bookExtras"),
+        full = $("#includeBook"),
+        hits = $("#oldBooks"),
+        search = $("#findReference");
+      full.checked = d.full;
+      full.onchange = () => {
+        d.full = full.checked;
+        refreshClip();
       };
-      syncTarget();
-      showHistory(ref);
+      search.value = "";
+      hits.replaceChildren();
+      dialog.showModal();
+      search.oninput = async () => {
+        const term = search.value;
+        const rows = await api("list", { q: term });
+        if (composingBook !== d || search.value !== term || !dialog.open)
+          return;
+        hits.replaceChildren();
+        for (const row of rows) {
+          if (row.id === book.id) continue;
+          const check = el("input", ""),
+            label = el("label", "");
+          check.type = "checkbox";
+          check.checked = d.old.has(row.id);
+          check.onchange = () => {
+            if (check.checked) d.old.set(row.id, row.title);
+            else d.old.delete(row.id);
+            refreshClip();
+          };
+          label.append(check, row.title || row.preview.slice(0, 36) || "无题");
+          hits.append(label);
+        }
+        if (!hits.childElementCount) hits.textContent = "暂无匹配的文章";
+      };
+      await search.oninput();
+    }
+    async function submitWriting(doc, room, text) {
+      if (!hasRequest(doc, room)) return;
+      refreshClip();
+      const d = composingBook;
+      if (d.invalid) return alert("请重新选段");
+      const ref = { ...d.ref };
+      const revision = changed,
+        includeFull = d.full;
+      const key = crypto.randomUUID();
+      const parts = [];
+      if (ref.text) parts.push("选段：" + ref.text);
+      else if (d.kind === "帮写")
+        parts.push(
+          "前文：" +
+            ed.state.doc.textBetween(
+              Math.max(0, ref.from - 1200),
+              ref.from,
+              "\n",
+            ),
+        );
+      if (d.full)
+        parts.push("全文：" + title.value + "\n" + plain(ed.state.doc));
+      const refs = [...d.old.keys()];
+      const observed = rooms.find((r) => r.id === room)?.updated;
+      asking++;
+      anchors.add(ref);
+      try {
+        for (const oldId of refs) {
+          const { data } = await api("read", { id: oldId });
+          parts.push(
+            "参考旧作：" +
+              data.title +
+              "\n" +
+              plain(ed.schema.nodeFromJSON(data.doc)),
+          );
+        }
+        const article = parts.join("\n\n") || "未附正文，仅回答问题。";
+        if (article.length > 100000)
+          throw Error("材料超过十万字符，请减少参考旧作");
+        await flush();
+        if (
+          d !== composingBook ||
+          !active(room) ||
+          revision !== changed ||
+          d.full !== includeFull ||
+          JSON.stringify([...d.old.keys()]) !== JSON.stringify(refs) ||
+          d.ref.text !== ref.text ||
+          d.ref.from !== ref.from ||
+          d.field.value.trim() !== text
+        )
+          throw Error("写作请求已变化，请核对后重新提交");
+        turns.set(key, { room, ref, book });
+        await act("studyChat", {
+          id: room,
+          observed,
+          article,
+          text,
+          studyTurn: { key, kind: d.kind },
+        });
+        if (turns.has(key)) mark();
+        if (book.id) void api("link", { id: book.id, room });
+        if (d === composingBook) cancelDraft(true);
+      } catch (e) {
+        turns.delete(key);
+        throw e;
+      } finally {
+        if (!turns.has(key)) anchors.delete(ref);
+        asking--;
+      }
+    }
+    function findNote(key, who) {
+      return book?.data.notes.find(
+        (n) => n.writingKey === key && n.who === who,
+      );
+    }
+    function observeReplies() {
+      for (const [key, t] of turns) {
+        const r = rooms.find((r) => r.id === t.room);
+        const i = r?.posts.findLastIndex((p) => p.studyTurn?.key === key) ?? -1;
+        if (r && i < 0 && t.book === book) continue;
+        if (i >= 0 && t.book === book) {
+          const source = r.posts[i];
+          for (const post of r.posts.slice(i + 1)) {
+            if (
+              post.writingKey !== key ||
+              post.text === "本轮跳过" ||
+              findNote(key, post.who)
+            )
+              continue;
+            book.data.notes.unshift({
+              ...t.ref,
+              who: post.who,
+              kind: source.studyTurn.kind,
+              question: source.text,
+              reply: post.text,
+              truncated: post.truncated,
+              writingKey: key,
+            });
+            mark();
+          }
+        }
+        if (
+          !r ||
+          r.phase === "idle" ||
+          t.book !== book ||
+          r.posts.findLast((p) => p.who === "你")?.studyTurn?.key !== key
+        ) {
+          anchors.delete(t.ref);
+          turns.delete(key);
+          if (t.book === book) mark();
+        }
+      }
+    }
+    function adopt(key, who) {
+      const n = findNote(key, who);
+      if (!n || n.truncated || n.adopted || root.hidden || studio.hidden)
+        return;
+      if (n.kind === "帮写") insertText(n.reply, ed.state.selection.to);
+      else if (!replaceNote(n)) return;
+      n.adopted = true;
+      mark();
+      refreshClip();
     }
     // Keep one editable line per text block. Images stay in the local document.
     function reviewLines(doc) {
@@ -1981,6 +2149,16 @@ if (!inPanel)
     };
     return {
       take,
+      privateClosed,
+      chatControls,
+      hasRequest,
+      refreshComposer,
+      compose,
+      extras,
+      cancelDraft,
+      submitWriting,
+      observeReplies,
+      adopt,
       pick,
       newFrom,
       bringBack,

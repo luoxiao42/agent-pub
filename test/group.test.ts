@@ -377,3 +377,43 @@ test("light chat starts fresh and keeps only recent history for a single reply",
   assert.equal(r.sessions.Codex, undefined);
   assert.equal(r.phase, "idle");
 });
+
+test("writing uses the selected readers, never mentions in attached text, and tags replies only for the requested round", async () => {
+  const r = createRoom("writing", ["Codex", "Grok"]);
+  const calls: { who: string; prompt: string }[] = [];
+  const t = new Table(
+    r,
+    async (who, prompt) => {
+      calls.push({ who, prompt });
+      return { id: "", text: "修改".repeat(3100) };
+    },
+    () => {},
+  );
+  const key = "test";
+  t.send(
+    "@Codex 改一下",
+    "group",
+    undefined,
+    undefined,
+    true,
+    undefined,
+    false,
+    {
+      article: "正文里有 @Grok 和一段未发表的文字",
+      reader: "",
+      studyTurn: { key, kind: "改写" },
+    },
+  );
+  await tick();
+  assert.deepEqual(
+    calls.map((c) => c.who),
+    ["Codex"],
+  );
+  assert.match(calls[0].prompt, /未发表的文字/);
+  assert.equal(r.posts[1].writingKey, key);
+  assert.equal(r.posts[1].text.length, 6200);
+  t.send("@Grok 聊聊天", "group");
+  await tick();
+  assert.doesNotMatch(calls[1].prompt, /未发表的文字/);
+  assert.equal(r.posts.at(-1)?.writingKey, undefined);
+});

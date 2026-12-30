@@ -62,7 +62,7 @@ async function mockChatServer(
  }
  if(args.includes("exec")&&!args.includes("--effort")){
  const body=require("node:fs").readFileSync(0,"utf8")
- if(!body.includes("私人书房"))process.exit(9)
+ if(!body.includes("私人书房")&&!body.includes("群主的写作请求"))process.exit(9)
  require("node:fs").appendFileSync(__dirname+"/requests",JSON.stringify(body)+"\\n")
  console.log(JSON.stringify({type:"thread.started",thread_id:"book"}))
  console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"晚风拂面"}}))
@@ -70,9 +70,10 @@ async function mockChatServer(
  process.exit()
  }
  const effort=args.includes("--prompt-file")?"--reasoning-effort":"--effort";
- if(!args.includes(effort)||args[args.indexOf(effort)+1]!=="low")process.exit(9);
+ if(!args.includes("--input-format")&&(!args.includes(effort)||args[args.indexOf(effort)+1]!=="low"))process.exit(9);
  const body=require("node:fs").readFileSync(args.includes("--prompt-file")?args.at(-1):0,"utf8")
  require("node:fs").appendFileSync(__dirname+"/requests",JSON.stringify(body)+"\\n")
+ if(args.includes("--input-format")&&!body.includes("群主的写作请求")&&args[args.indexOf(effort)+1]!=="low")process.exit(9);
  if(!body.includes("群主")||args.some(arg=>arg.includes("群主")))process.exit(3)
  if(args.includes('--input-format')){
  if(!args.includes('--input-format')||JSON.parse(body).event!=="user") process.exit(4)
@@ -1761,7 +1762,10 @@ test("author draft survives reload, snapshots reach only selected readers, remin
     if (line) await page.keyboard.insertText(line);
   }
   await page.click("#beside");
-  assert.ok((await editor.boundingBox()).width < 700);
+  const writingPane = await editor.boundingBox();
+  const chatPane = await page.locator("main").boundingBox();
+  assert.ok(chatPane.width >= 380);
+  assert.ok(writingPane.x + writingPane.width <= chatPane.x);
   await page.click("#beside");
   await page.click("#reviewArticle");
   await page.waitForSelector("#brief[open]");
@@ -1976,12 +1980,14 @@ test(
     });
     await page.getByText("聊聊选段", { exact: true }).waitFor();
     await page.getByText("润色", { exact: true }).click();
-    await page.getByText("发选段到群聊…").click();
-    assert.equal(await page.innerText("#sendArticle"), "发送选段");
-    assert.match(await page.innerText("#articleCost"), /4 字符选段/);
-    await page.click("#shareSheet .close");
-    await page.click("#marginBook .ink");
-    await page.getByText("替换选段", { exact: true }).waitFor();
+    assert.equal(await page.innerText("#send"), "提交");
+    assert.equal(await page.isVisible("#shareSheet"), false);
+    assert.equal(await page.isVisible("#marginBook"), false);
+    assert.match(await page.inputValue("form textarea"), /只润色选段/);
+    await page.fill("form textarea", "@Codex 请润色这句话");
+    await page.click("#send");
+    await page.getByText("采纳修改", { exact: true }).waitFor();
+
     await page.click("#pins button");
     await page.getByText("段落批注", { exact: true }).waitFor();
     assert.match(prompts()[0], /微风拂面/);
@@ -2101,12 +2107,12 @@ test("study skips empty drafts, remembers side drafts, finds notes and restores 
   await ed.focus();
   await p.keyboard.insertText("今天下雨。");
   await click("selAction");
-  await p.fill("#marginBook textarea", "你觉得哪里啰嗦？");
+  await p.fill("form textarea", "你觉得哪里啰嗦？");
   const notes = () => p.selectOption("#bookMenu", "notes");
   await notes();
   await p.fill("#marginBook textarea", "素材甲");
   await click("selAction");
-  assert.equal(await p.inputValue("#marginBook textarea"), "你觉得哪里啰嗦？");
+  assert.equal(await p.inputValue("form textarea"), "你觉得哪里啰嗦？");
   await notes();
   assert.equal(await p.inputValue("#marginBook textarea"), "素材甲");
   await p.getByText("收藏素材", { exact: true }).click();
@@ -2198,7 +2204,8 @@ test("study preserves mixed clipboard order and tracks pending images and reader
     sel.selectAllChildren(last);
   });
   await p.locator(".quickStudy").getByText("润色选段").click();
-  await p.click("#marginBook .ink");
+  await p.fill("form textarea", "@Codex 请润色");
+  await p.click("#send");
   await ed.locator("strong").click({ position: { x: 1, y: 8 } });
   await p.keyboard.press("Home");
   await p.keyboard.insertText("序章");
@@ -2209,7 +2216,7 @@ test("study preserves mixed clipboard order and tracks pending images and reader
   release();
   await ed.locator("img").nth(1).waitFor();
   assert.match(await ed.innerHTML(), /序章.*<img.*前言.*<img.*微风拂面。/);
-  await p.getByText("替换选段", { exact: true }).click();
+  await p.getByText("采纳修改", { exact: true }).click();
   assert.equal(await ed.textContent(), "序章前言晚风拂面。");
   assert.deepEqual(errors, []);
 });
@@ -2240,53 +2247,32 @@ test("study retargets an open discussion, group share and annotation when the au
   };
   await select(0);
   await p.click("#selAction");
-  await p.fill("#marginBook textarea", "这句自然吗？");
-  await p
-    .locator("#marginBook label")
-    .filter({ hasText: "附全文和标题" })
-    .locator("input")
-    .check();
-  await p.getByText("发选段到群聊…").click();
-  await p.click("#shareSheet .close");
+  await p.fill("form textarea", "@Codex 这句自然吗？");
+  await p.click("#bookPlus");
+  await p.check("#includeBook");
+  await p.click("#bookExtras .close");
+  assert.match(await p.innerText("#bookMaterial"), /附全文/);
   await select(1);
-  await p
-    .locator("#marginBook .bookCard")
-    .filter({ hasText: "乙段晨风" })
-    .waitFor();
-  assert.equal(await p.inputValue("#marginBook textarea"), "这句自然吗？");
-  assert.equal(
-    await p
-      .locator("#marginBook label")
-      .filter({ hasText: "附全文和标题" })
-      .locator("input")
-      .isChecked(),
-    false,
-  );
-  await p.click("#marginBook .ink");
-  await p.getByText("晚风拂面", { exact: false }).first().waitFor();
+  await p.locator("#bookMaterial").filter({ hasText: "乙段晨风" }).waitFor();
+  assert.equal(await p.inputValue("form textarea"), "@Codex 这句自然吗？");
+  assert.doesNotMatch(await p.innerText("#bookMaterial"), /附全文/);
+  await p.click("#send");
+  await p.getByText("晚风拂面", { exact: true }).first().waitFor();
   assert.match(prompts()[0], /乙段晨风/);
   assert.doesNotMatch(prompts()[0], /甲段夜雨|丙段晴天/);
   await select(2);
-  assert.equal(
-    await p
-      .locator("#marginBook .bookCard")
-      .filter({ hasText: "乙段晨风" })
-      .count(),
-    0,
-  );
-  await p.getByText("发选段到群聊…").click();
-  await p.locator("#shareSheet[open]").waitFor();
-  assert.equal(await p.innerText("#shareExcerpt"), "丙段晴天");
-  await p.selectOption("#articleReader", "Codex");
-  await p.click("#sendArticle");
-  await p.getByText("first reply", { exact: true }).waitFor();
+  assert.match(await p.innerText("#bookQuote"), /丙段晴天/);
+  await p.click("#bookQuote");
+  await p.fill("form textarea", "@Codex 这句自然吗？");
+  await p.click("#send");
+  await p.waitForFunction(() => current().posts.length === 4);
   assert.match(prompts()[1], /丙段晴天/);
   assert.doesNotMatch(prompts()[1], /甲段夜雨|乙段晨风/);
-  await p.click("#studyOpen");
+  await p.click("#selAction");
   await ed.locator("p").first().click();
-  await p.getByText("已取消选段，请重新选择").waitFor();
-  assert.ok(await p.isDisabled("#marginBook .ink"));
-  assert.ok(await p.getByText("发选段到群聊…").isDisabled());
+  await p.locator("#bookMaterial").filter({ hasText: "选段已取消" }).waitFor();
+  assert.ok(await p.isDisabled("#send"));
+  assert.equal(await p.isVisible("#bookQuote"), false);
   await select(0);
   await p.selectOption("#bookMenu", "notes");
   await p.fill("#marginBook textarea", "新的批注");
@@ -2316,7 +2302,7 @@ test("study focus restores chat, an unsent question and the writing position", a
   await p.keyboard.insertText("窗外");
   await p.click("#beside");
   await p.click("#selAction");
-  await p.fill("#marginBook textarea", "这段合适吗？");
+  await p.fill("form textarea", "这段合适吗？");
   await p.click("#focusBook");
   for (const s of [
     "#marginBook",
@@ -2330,8 +2316,8 @@ test("study focus restores chat, an unsent question and the writing position", a
   await p.keyboard.insertText("下雨了");
   assert.equal(await ed.textContent(), "窗外下雨了");
   await p.keyboard.press("Escape");
-  await p.waitForSelector("#study.split #marginBook");
-  assert.equal(await p.inputValue("#marginBook textarea"), "这段合适吗？");
+  await p.waitForSelector("#studyContext");
+  assert.equal(await p.inputValue("form textarea"), "这段合适吗？");
   await p.click("#focusBook");
   await p.setViewportSize({ width: 800, height: 640 });
   await p.click("#focusBook");
@@ -2340,5 +2326,108 @@ test("study focus restores chat, an unsent question and the writing position", a
   await p.locator(".bookRow").first().click();
   await ed.waitFor();
   assert.equal(await ed.textContent(), "窗外下雨了");
+  assert.deepEqual(errors, []);
+});
+
+test("study switches between group and private drafts and only attaches the chosen excerpt", async (t) => {
+  const { url, prompts } = await mockChatServer(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const p = await browser.newPage();
+  p.setDefaultTimeout(4500);
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.goto(url);
+  await p.getByText("稍后设置").click();
+  await p.fill("form textarea", "群里的草稿");
+  await p.click("#studyOpen");
+  await p.click("#addBook");
+  const ed = p.locator("#bookEditor .ProseMirror");
+  await ed.focus();
+  await p.keyboard.insertText("秘密开场");
+  await p.keyboard.press("Enter");
+  await p.keyboard.insertText("最终选段");
+  const select = async (i) => {
+    await ed.locator("p").nth(i).click();
+    await ed
+      .locator("p")
+      .nth(i)
+      .evaluate((n) => getSelection().selectAllChildren(n));
+    await p.waitForFunction(
+      () => document.querySelector("#selAction").textContent === "聊聊选段",
+    );
+  };
+  await select(0);
+  await p.click("#beside");
+  assert.equal(await p.inputValue("form textarea"), "群里的草稿");
+  await p.click("#bookQuote");
+  await p.selectOption("#bookDirect", "Codex");
+  const f = await (await p.waitForSelector("#privatePanel")).contentFrame();
+  await f.waitForSelector("#bookQuote");
+  assert.equal(await f.getAttribute("#bookQuote", "aria-pressed"), "false");
+  await f.fill("form textarea", "说说看");
+  await select(1);
+  await f.locator("#bookQuote").filter({ hasText: "最终选段" }).click();
+  assert.equal(await f.evaluate(() => current().posts.length), 0);
+  await f.click("#send");
+  await f.getByText("晚风拂面", { exact: true }).waitFor();
+  assert.match(prompts()[0], /最终选段/);
+  assert.doesNotMatch(prompts()[0], /秘密开场|群里的草稿/);
+  await p.click("#closeBookChat");
+  await p.waitForSelector("#study:not(.split)");
+  await p.click("#beside");
+  assert.equal(await p.inputValue("form textarea"), "群里的草稿");
+  assert.equal(await p.getAttribute("#bookQuote", "aria-pressed"), "false");
+  await p.click("#closeBookChat");
+  assert.deepEqual(errors, []);
+});
+
+test("study attaches prior writing to one private rewrite and refuses to overwrite a changed passage", async (t) => {
+  const { url, prompts } = await mockChatServer(t);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const p = await browser.newPage();
+  p.setDefaultTimeout(5000);
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.goto(url);
+  await p.getByText("稍后设置").click();
+  await p.click("#studyOpen");
+  await p.click("#addBook");
+  const ed = p.locator("#bookEditor .ProseMirror");
+  await p.fill("#bookTitle", "旧作标题");
+  await ed.fill("旧作正文");
+  await p.click("#shelf");
+  await p.click("#addBook");
+  await p.fill("#bookTitle", "当前标题");
+  await ed.fill("开头写什么");
+  await ed.evaluate((n) => getSelection().selectAllChildren(n.firstChild));
+  await p.getByText("聊聊选段", { exact: true }).waitFor();
+  await p.locator("#bookTools").getByText("改写", { exact: true }).click();
+  await p.selectOption("#bookDirect", "Codex");
+  const f = await (await p.waitForSelector("#privatePanel")).contentFrame();
+  await f.waitForSelector("#studyContext");
+  assert.match(await f.inputValue("form textarea"), /换一种自然/);
+  await f.click("#bookPlus");
+  await p.check("#includeBook");
+  await p
+    .locator("#oldBooks label")
+    .filter({ hasText: "旧作标题" })
+    .locator("input")
+    .check();
+  await p.click("#bookExtras .close");
+  assert.match(await f.innerText("#bookMaterial"), /附全文.*1 篇旧作/);
+  await f.click("#send");
+  await f.getByText("采纳修改", { exact: true }).waitFor();
+  assert.match(prompts()[0], /开头写什么.*当前标题.*旧作标题.*旧作正文/s);
+  await ed.fill("我自己改了");
+  const dialog = p.waitForEvent("dialog").then(async (d) => {
+    assert.match(d.message(), /原文已变化/);
+    await d.dismiss();
+  });
+  await f.click(".adoptWriting");
+  await dialog;
+  assert.equal(await ed.textContent(), "我自己改了");
+  assert.equal(await p.evaluate(() => current().posts.length), 0);
   assert.deepEqual(errors, []);
 });

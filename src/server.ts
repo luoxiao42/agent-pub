@@ -656,6 +656,7 @@ const handle: RequestListener = async (req, res) => {
       revision,
       notes,
       article,
+      studyTurn,
       reader,
       text,
       budget,
@@ -808,6 +809,25 @@ const handle: RequestListener = async (req, res) => {
       );
       notebook = next;
       broadcast();
+    } else if (action === "studyChat") {
+      if (
+        observed !== table.r.updated ||
+        box?.pending ||
+        !table.r.members.length ||
+        !table.r.members.every((a) => available.includes(a))
+      )
+        throw Error("请重新确认聊天和收稿成员");
+      if (
+        typeof studyTurn?.key !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(studyTurn.key) ||
+        !["聊聊", "润色", "改写", "帮写"].includes(studyTurn.kind)
+      )
+        throw Error("无效的书房请求");
+      table.send(text, "group", undefined, undefined, false, undefined, false, {
+        article,
+        reader: "",
+        studyTurn: { key: studyTurn.key, kind: studyTurn.kind },
+      });
     } else if (action === "feedback") {
       if (
         observed !== table.r.updated ||

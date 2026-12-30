@@ -201,7 +201,8 @@ export class Parallel {
     let seen = (task.seen = r.posts.length);
     this.attempted.set(who, seen);
     try {
-      const photo = r.posts.findLast((p) => p.who === "你")?.photo;
+      const request = r.posts.findLast((p) => p.who === "你");
+      const photo = request?.photo;
       const routed = r.web && r.free && !r.work && !photo;
       const lookup = routed && this.researcher === who && !this.lookedUp;
       task.isolated =
@@ -238,7 +239,8 @@ export class Parallel {
       }
       task.evidence = reply.evidence;
       task.truncated =
-        reply.truncated || (!!r.direct && reply.text.length > 50000);
+        reply.truncated ||
+        (!!(r.direct || request?.studyTurn) && reply.text.length > 50000);
       if (!this.current(task)) return;
       const raw =
         reply.text.trim() === "[NEED_WEB]" ? "[SILENT]" : reply.text.trim();
@@ -248,7 +250,7 @@ export class Parallel {
               text:
                 raw === "[PASS]" || raw === "[SILENT]"
                   ? "本轮跳过"
-                  : r.direct
+                  : r.direct || request?.studyTurn
                     ? raw.slice(0, 50000)
                     : raw
                         .replace(/^\[NEED_HUMAN\]\s*/, "")
@@ -291,8 +293,12 @@ export class Parallel {
         part.quote ??= seen - 1;
       if (r.posts.at(-1)?.who === who && r.posts.at(-1)?.text === part.text)
         return this.table.end("发言重复，本轮结束");
+      const key = r.group
+        ? r.posts.findLast((p) => p.who === "你")?.studyTurn?.key
+        : undefined;
       r.posts.push({
         ...part,
+        ...(key ? { writingKey: key } : {}),
         ...(task.truncated && !task.parts.length ? { truncated: true } : {}),
         ...(!task.sent && task.evidence ? { evidence: task.evidence } : {}),
         who,

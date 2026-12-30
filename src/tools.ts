@@ -210,7 +210,12 @@ export class Toolbox {
       progress,
       frame,
     ) => {
-      if (!r.direct || !this.enabled || image)
+      if (
+        !r.direct ||
+        !this.enabled ||
+        image ||
+        r.posts.findLast((p) => p.who === "你")?.studyTurn
+      )
         return run(who, prompt, id, signal, max, web, image, progress, frame);
       check(who === r.direct);
       const tools = Object.keys(this.rules).map((k) =>

@@ -2821,7 +2821,7 @@ body:has(#desk:not([hidden])) #privatePanel {
   margin-top: 25px;
 }
 #marginBook {
-  width: min(335px, 46%);
+  width: min(320px, 46%);
   overflow: auto;
   border-left: 1px solid var(--rule);
   padding: 16px;
@@ -2896,21 +2896,27 @@ body.withStudy > aside,
 body.withStudy > #desk {
   display: none;
 }
+body.withStudy {
+  --chat-width: clamp(385px, 36vw, 510px);
+}
 body.withStudy > main {
-  margin-left: 57vw;
+  margin-left: calc(100vw - var(--chat-width));
 }
 #study.split {
-  right: 43vw;
+  right: var(--chat-width);
   border-right: 1px solid var(--rule);
 }
-#study.split #marginBook {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: min(340px, 85%);
-  z-index: 2;
-  box-shadow: -8px 0 20px #342f2410;
+#study.split #studyTop button,
+#study.split #studyTop select {
+  font-size: 13px;
+  padding: 6px 5px;
+}
+#study.split #studyTop #saveBook {
+  font-size: 12px;
+  max-width: 100px;
+}
+#study.split #bookTools button {
+  font-size: 13px;
 }
 #study.split #studyTop,
 #study.split #bookTools {
@@ -2962,9 +2968,6 @@ body.withStudy > main {
   color: var(--moss);
 }
 @media (max-width: 900px) {
-  #beside {
-    display: none;
-  }
   #studyTop button,
   #studyTop select,
   #bookTools button {
@@ -3156,15 +3159,6 @@ button.excerpt,
   background: #f4f1e9;
   border-radius: 4px;
 }
-#marginBook .bookCard[aria-live="polite"] {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  margin: 6px 0;
-}
-#marginBook details.shortQuote {
-  margin: 4px 0;
-}
 .shortQuote summary {
   display: block;
   position: relative;
@@ -3191,4 +3185,252 @@ button.excerpt,
   #budget {
     width: 74px;
   }
+}
+
+#beside[aria-expanded="true"] {
+  background: #e3ece3;
+  color: #275440;
+}
+#bookChatBar {
+  position: fixed;
+  right: 0;
+  top: 0;
+  width: var(--chat-width);
+  height: 55px;
+  z-index: 125;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  background: #faf9f4;
+  border-bottom: 1px solid #e7e5da;
+}
+#bookDirect {
+  max-width: calc(100% - 46px);
+  field-sizing: content;
+  font-size: 14px;
+  font-weight: 600;
+  color: #335846;
+  background: #e7eee6;
+  cursor: pointer;
+  padding: 8px 10px;
+  border-radius: 9px;
+  text-overflow: ellipsis;
+}
+#closeBookChat {
+  font-size: 21px;
+  color: #787669;
+}
+.bookChat main > header {
+  display: none;
+}
+.bookChat main {
+  padding-top: 55px;
+}
+.bookChat .welcome {
+  padding: 0 14px;
+}
+.bookChat .msg {
+  gap: 8px;
+}
+.bookChat article {
+  padding: 20px 0;
+}
+.bookChat .text {
+  line-height: 1.65;
+}
+.bookChat .messageTools {
+  gap: 3px;
+}
+#studyContext {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+#bookMaterial {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: #eef2ea;
+  color: #325741;
+  font-size: 13px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+#bookPlus {
+  font-size: 18px;
+  line-height: 18px;
+  padding: 6px 8px;
+}
+#writingAudience {
+  display: none;
+}
+.bookRequest #writingAudience {
+  display: block;
+  text-align: center;
+  font-size: 12px;
+  color: #716b5d;
+  margin: 10px 0;
+}
+.bookRequest footer > p,
+.bookRequest #budget,
+.bookRequest #addPhoto {
+  display: none;
+}
+.bookRequest #send {
+  width: auto;
+  padding: 6px 14px;
+  font-size: 14px;
+  background: #37614f;
+  color: white;
+}
+.bookChat .adoptWriting {
+  background: #e1ede4;
+  color: #2a5940;
+  font-size: 13px;
+  padding: 7px 14px;
+  margin: 7px 0;
+}
+body:not(.bookChat) .adoptWriting {
+  display: none;
+}
+#bookExtras {
+  width: min(420px, 90vw);
+}
+#bookExtras label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 0;
+}
+#bookExtras h4 {
+  margin: 14px 0 6px;
+}
+#oldBooks {
+  max-height: 36vh;
+  overflow: auto;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+#oldBooks,
+#bookExtras small {
+  font-size: 13px;
+  color: #686353;
+}
+.withStudy .bar,
+.withStudy #mentions {
+  flex-wrap: wrap;
+}
+.withStudy #mentions {
+  flex: 1 1 105px;
+  max-height: 62px;
+  overflow: auto;
+}
+body.withStudy.withPrivate > main {
+  display: none;
+}
+body.withStudy #privatePanel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  height: 100dvh;
+  width: var(--chat-width);
+  z-index: 119;
+}
+body:has(#study.focused:not([hidden])) #privatePanel {
+  display: none;
+}
+#bookQuote {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: #645d4d;
+  background: #f6f3ea;
+  margin-bottom: 6px;
+}
+@media (max-width: 900px) {
+  body.withStudy {
+    --chat-width: min(410px, 54vw);
+  }
+  #study.split {
+    right: var(--chat-width);
+  }
+  body.withStudy > main {
+    margin-left: 0;
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: var(--chat-width);
+  }
+  body.withStudy #privatePanel {
+    width: var(--chat-width);
+  }
+  body.withStudy #menu {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  body.withStudy #bookChatBar {
+    width: 100vw;
+  }
+  body.withStudy > main,
+  body.withStudy #privatePanel {
+    width: 100vw;
+    z-index: 121;
+    background: #fffefa;
+  }
+}
+.withStudy #ideas,
+#studyWelcome,
+.withStudy .welcome h1 + div {
+  display: none;
+}
+.withStudy .welcome {
+  padding: 0 14px;
+}
+.withStudy .welcome svg {
+  width: 118px;
+  height: auto;
+}
+.withStudy .welcome h1 {
+  font-size: 22px;
+}
+.withStudy .welcome div {
+  font-size: 13px;
+}
+.withStudy .bar button:not(#send),
+.withStudy .bar select {
+  font-size: 12px;
+  padding: 6px 5px;
+}
+
+.withStudy #studyWelcome {
+  display: block;
+}
+.withStudy .welcome h1 {
+  display: none;
+}
+.withStudy .welcome #studyWelcome {
+  margin-top: 12px;
+  color: #777163;
+}
+.bookRequest .welcome #studyWelcome {
+  display: none;
+}
+.bookRequest .welcome svg {
+  opacity: 0.6;
+}
+.bookRequest .welcome::after {
+  content: "提交后，回复会出现在这里。";
+  display: block;
+  margin-top: 14px;
+  color: #837d71;
+  font-size: 13px;
+}
+.privateView.bookRequest .welcome::after {
+  display: none;
 }

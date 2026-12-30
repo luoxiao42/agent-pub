@@ -106,6 +106,18 @@
         </div>
         <form>
           <div id="quote"></div>
+          <div id="studyContext" hidden>
+            <button type="button" id="bookMaterial"></button>
+            <button type="button" id="cancelBookAsk" aria-label="取消写作请求">
+              ×
+            </button>
+          </div>
+          <button
+            type="button"
+            id="bookQuote"
+            aria-pressed="false"
+            hidden
+          ></button>
           <div id="recall" hidden></div>
           <textarea
             maxlength="3000"
@@ -136,6 +148,15 @@
             </button>
           </div>
           <div class="bar">
+            <button
+              type="button"
+              id="bookPlus"
+              aria-label="附加写作材料"
+              title="附全文或参考旧作"
+              hidden
+            >
+              ＋
+            </button>
             <input
               type="file"
               id="photoFile"
@@ -187,9 +208,27 @@
             <button id="send" aria-label="发送">↑</button>
           </div>
         </form>
+        <small id="writingAudience"></small>
         <p><span id="hint"></span><span id="networkHint"></span></p>
       </footer>
     </main>
+    <div id="bookChatBar" hidden>
+      <select id="bookDirect" aria-label="切换群聊或私聊"></select>
+      <button id="closeBookChat" aria-label="收起聊天" title="收起聊天">
+        ×
+      </button>
+    </div>
+    <dialog id="bookExtras">
+      <div class="top">
+        <h3>本轮材料</h3>
+        <button class="close" type="button">完成</button>
+      </div>
+      <label><input id="includeBook" type="checkbox" /> 附全文和标题</label>
+      <h4>参考旧作</h4>
+      <input type="search" id="findReference" placeholder="搜索旧作…" />
+      <div id="oldBooks"></div>
+      <small>只附文字，发送后材料快照保存在所选聊天里。</small>
+    </dialog>
     <div id="apartmentDock" hidden>
       <div class="roomBar">
         <span id="apartmentNote"></span>
@@ -448,6 +487,7 @@
         </svg>
         <h1>来，开桌聊聊</h1>
         <div>随便聊聊，或在发送键旁的菜单里选「圆桌讨论」和「找方案」。</div>
+        <div id="studyWelcome">选一段文字聊聊，或在这里直接提问。</div>
         <div id="ideas"></div></div
     ></template>
     <dialog id="preferencesPanel" aria-labelledby="preferencesTitle">

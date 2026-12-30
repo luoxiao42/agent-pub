@@ -98,9 +98,11 @@ if (inPanel) {
 }
 function closePrivate() {
   if (!panel || panel.hidden) return;
+  window.study?.cancelDraft();
   panel.contentWindow?.privateView?.dismiss();
   panel.hidden = true;
   sideId = "";
+  window.study?.privateClosed();
   toolsOnOpen = false;
   document.body.classList.remove("withPrivate");
   $("nav .sideActive")?.classList.remove("sideActive");
@@ -125,6 +127,7 @@ function updatePrivate(focus = false) {
 }
 function openPrivate(next, tools = false) {
   if (inPanel) return;
+  if (sideId !== next) window.study?.cancelDraft();
   sideId = next;
   toolsOnOpen = tools;
   document.body.classList.remove("open");
@@ -142,6 +145,8 @@ function openPrivate(next, tools = false) {
   for (const b of document.querySelectorAll("nav button"))
     b.classList.toggle("sideActive", b.dataset.room === next);
   updatePrivate(true);
+  if (document.body.classList.contains("withStudy"))
+    window.study?.chatControls();
   apartmentSync();
 }
 document.addEventListener("keydown", (e) => {
@@ -230,6 +235,7 @@ function select(next) {
     return openPrivate(next);
   if (!inPanel) closePrivate();
   if (id !== next) {
+    if (!inPanel) window.study?.cancelDraft();
     modeKey = "";
     quote = undefined;
     $("#quote").replaceChildren();
@@ -258,6 +264,8 @@ window.onunhandledrejection = (e) => alert(e.reason.message);
 const events = inPanel ? new EventTarget() : new EventSource("/events");
 if (inPanel)
   window.privateView = {
+    refreshBookQuote,
+    attachPhoto,
     sync(data, next, tools, focus) {
       if (tools) requestedPolicy = next;
       if ($("#usagePanel").open) refreshUsage();
@@ -331,6 +339,7 @@ events.onmessage = (e) => {
         rooms.some((r) => r.id === sideId && r.archived)))
   )
     closePrivate();
+  window.study?.observeReplies();
   updatePrivate();
   for (const key of photoDrafts.keys())
     if (!live.has(key)) photoDrafts.delete(key);
@@ -628,6 +637,7 @@ function render() {
   const r = current();
   if (!r) return;
   writing.sync(r);
+
   if (modeKey !== r.id + r.free) {
     modeKey = r.id + r.free;
     $("#budget").value =
@@ -796,7 +806,9 @@ function render() {
         appendReply(content, post.text);
         body.append(content);
       } else body.append(el("div", post.text, "text"));
-      if (post.article) {
+      if (post.studyTurn) {
+        body.append(foldedQuote(post.article));
+      } else if (post.article) {
         const link = btn(
           "查看稿件 · " + post.article.length.toLocaleString() + " 字符",
           () => {
@@ -864,6 +876,15 @@ function render() {
           );
         body.append(log);
       }
+      if (post.writingKey && !post.truncated && post.text !== "本轮跳过") {
+        const accept = btn("采纳", () =>
+          (inPanel ? parent : window).study?.adopt(post.writingKey, post.who),
+        );
+        accept.className = "adoptWriting";
+        accept.dataset.key = post.writingKey;
+        accept.dataset.who = post.who;
+        body.append(accept);
+      }
       if (post.truncated)
         body.append(el("small", "回复达到长度上限，已保留收到的部分", "badge"));
       if (post.evidence?.used || post.evidence?.failed)
@@ -913,6 +934,9 @@ function render() {
     if (follow) scroll.scrollTop = scroll.scrollHeight;
     updateLatest();
   }
+  if (inPanel) refreshBookQuote();
+  else if (document.body.classList.contains("withStudy"))
+    window.study?.chatControls();
   statusBar();
   freeze();
 }
@@ -1009,6 +1033,7 @@ function loadEarlier(start) {
 function freeze() {
   if (
     !current()?.direct &&
+    !current()?.posts.findLast((p) => p.who === "你")?.studyTurn &&
     (input.value.trim() || photoDrafts.has(id)) &&
     (current()?.phase === "wait" ||
       ((current()?.free || current()?.group) && current()?.phase === "busy")) &&
@@ -1305,6 +1330,16 @@ $("#budget").onchange = () => {
   hint();
   photoHint();
 };
+function studyHost() {
+  return (inPanel ? parent : window).study;
+}
+function refreshBookQuote() {
+  studyHost()?.refreshComposer(document, id);
+}
+$("#bookQuote").onclick = () => studyHost()?.compose("聊聊", true);
+$("#bookPlus").onclick = $("#bookMaterial").onclick = () =>
+  studyHost()?.extras();
+$("#cancelBookAsk").onclick = () => studyHost()?.cancelDraft();
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   if (composing || $("#send").disabled) return;
@@ -1317,7 +1352,23 @@ $("form").onsubmit = async (e) => {
     $("#photoHint").textContent = "本轮只发文字，识别完成后请检查并发送";
     return;
   }
-  const text = input.value.trim() || (d ? "看看这张图" : "");
+  const draft = input.value.trim();
+  if (studyHost()?.hasRequest(document, id)) {
+    if (!online || input.disabled) return;
+    if (d || quote !== undefined)
+      return alert("请先移除聊天中的附图或消息引用，再提交写作请求");
+    if (!draft) return input.focus();
+    input.disabled = true;
+    try {
+      await studyHost().submitWriting(document, id, draft);
+    } finally {
+      input.disabled = false;
+      writing.recall();
+      input.focus();
+    }
+    return;
+  }
+  const text = draft || (d ? "看看这张图" : "");
   const photo = d
     ? {
         data: d.hd ? d.full : d.data,

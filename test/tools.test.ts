@@ -180,3 +180,38 @@ test("a cancelled approval never commits and cannot be replayed", async (t) => {
   assert.throws(() => box.decide(key, true));
   assert.equal(read(root, "sample.txt"), "first");
 });
+
+test("writing to a private reader stays offline without the tool protocol or a reusable session", async (t) => {
+  const r = createRoom("writing", ["Codex"]);
+  r.direct = "Codex";
+  const box = new Toolbox();
+  box.configure(fixture(t), { read: "allow" });
+  const calls: string[] = [];
+  const table = new Table(
+    r,
+    box.wrap(r, async (_who, prompt, session, _signal, _max, web) => {
+      assert.equal(session, undefined);
+      assert.equal(web, false);
+      calls.push(prompt);
+      return { id: "temporary", text: "保留最后一句" };
+    }),
+    () => {},
+  );
+  table.send(
+    "看看 @Grok",
+    "group",
+    undefined,
+    undefined,
+    true,
+    undefined,
+    false,
+    { article: "雨后山间", reader: "", studyTurn: { key: "a", kind: "聊聊" } },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /雨后山间/);
+  assert.doesNotMatch(calls[0], /客户端代办协议/);
+  assert.equal(r.sessions.Codex, undefined);
+  r.posts.push({ who: "你", text: "继续", time: Date.now() });
+  assert.doesNotMatch(promptFor(r, "Codex"), /雨后山间/);
+});
