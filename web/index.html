@@ -8,20 +8,18 @@
     <script src="/review.js" defer></script>
     <script src="/writing.js" defer></script>
     <script src="/app.js" defer></script>
+    <script src="/study.js" defer></script>
   </head>
   <body>
     <aside>
       <h2>
         <img src="/brand.png" alt="" width="36" height="36" /> Agent Pub
-        <small>1.8</small>
+        <small>2.0</small>
       </h2>
-      <div class="newChats">
-        <button id="new">＋　新话题</button><button id="write">写文章</button>
-      </div>
-      <div id="modes" hidden>
-        <button id="round">圆桌讨论</button><button id="edit">协作改稿</button
-        ><button id="solutions">找方案</button
-        ><button
+      <div class="newChats" id="modes">
+        <button id="new">＋　开一桌</button>
+        <button id="studyOpen">书房</button>
+        <button
           id="apartmentButton"
           hidden
           aria-controls="apartmentDock"
@@ -164,17 +162,27 @@
               </svg>
             </button>
             <div id="mentions"></div>
-            <select id="budget" aria-label="聊天模式与发言上限">
-              <option value="free">自由群聊</option>
-              <option value="group" selected>群聊一轮</option>
-              <option value="0">只记录</option>
-              <option value="light">省量单答</option>
-              <option value="1">只答一次</option>
-              <option value="2">2 次发言</option>
-              <option value="3">3 次发言</option>
-              <option value="4">4 次发言</option>
-              <option value="6">6 次发言</option>
-              <option value="10">10 次发言</option>
+            <select
+              id="budget"
+              aria-label="聊天模式与发言上限"
+              title="切换聊天方式，或发起圆桌讨论、找方案"
+            >
+              <optgroup label="一起研究">
+                <option value="round">圆桌讨论…</option>
+                <option value="solutions">找方案…</option>
+              </optgroup>
+              <optgroup label="聊天方式">
+                <option value="free">自由群聊</option>
+                <option value="group" selected>群聊一轮</option>
+                <option value="0">只记录</option>
+                <option value="light">省量单答</option>
+                <option value="1">只答一次</option>
+                <option value="2">2 次发言</option>
+                <option value="3">3 次发言</option>
+                <option value="4">4 次发言</option>
+                <option value="6">6 次发言</option>
+                <option value="10">10 次发言</option>
+              </optgroup>
             </select>
             <button id="send" aria-label="发送">↑</button>
           </div>
@@ -191,33 +199,6 @@
       <div id="apartmentLoad" role="status"></div>
     </div>
     <div id="desk" hidden>
-      <div id="writer" hidden>
-        <div class="deskLine">
-          <strong>我的文稿</strong>
-          <button id="importArticle">导入</button>
-          <input
-            id="articleFile"
-            type="file"
-            accept=".txt,.md,.markdown"
-            hidden
-          />
-          <button id="downloadArticle">下载</button>
-          <button id="toggleWriter">边聊边写</button
-          ><button id="closeWriter">收起 →</button>
-        </div>
-        <small id="writingStatus" role="status"></small>
-        <textarea
-          id="articleText"
-          aria-label="文稿正文"
-          maxlength="40000"
-          placeholder="在这里写，或拖入 TXT / Markdown。&#10;&#10;文稿自动保存在这个话题里。想听听大家的意见，再发到群里。"
-        ></textarea>
-        <div class="deskLine">
-          <button id="saveArticle" title="⌘ / Ctrl + S">保存</button>
-          <button id="reviewArticle">协作改稿</button>
-          <button class="primary" id="shareArticle">发群里听意见</button>
-        </div>
-      </div>
       <div class="deskHead">
         <div class="deskLine">
           <small id="deskKind"></small><button id="wideDesk">展开</button
@@ -252,6 +233,7 @@
           id="articleQuestion"
         ></textarea>
       </label>
+      <blockquote id="shareExcerpt" hidden></blockquote>
       <p id="articleCost"></p>
       <button id="sendArticle" class="primary">发送全文</button>
     </dialog>
@@ -322,6 +304,19 @@
       </p>
       <button id="runBlind">开始盲评 · 2 次调用</button>
     </dialog>
+    <dialog id="bookPicker">
+      <div class="top">
+        <h3>从书房选文章</h3>
+        <button class="close">取消</button>
+      </div>
+      <input
+        type="search"
+        id="pickSearch"
+        placeholder="搜索书房"
+        aria-label="搜索书房"
+      />
+      <div id="pickRows"></div>
+    </dialog>
     <dialog id="brief" aria-labelledby="kind">
       <div class="briefHead">
         <div>
@@ -352,7 +347,7 @@
               </button>
               <label id="sourceLabel" for="source"></label>
               <small id="sourceCount"></small>
-              <button id="useManuscript">带入我的文稿</button>
+              <button id="useManuscript">从书房选文章</button>
               <button id="loadFile">导入 TXT / MD</button>
               <input
                 id="sourceFile"
@@ -404,10 +399,14 @@
             <small id="lookupNote" role="status"></small>
           </details>
           <div id="priorDiscussion">
-            <label><input type="checkbox" id="include" />带上前序讨论</label>
+            <label
+              ><input type="checkbox" id="include" /><span id="contextLabel"
+                >参考当前聊天</span
+              ></label
+            >
             <textarea
               id="background"
-              aria-label="前序讨论"
+              aria-label="参考内容"
               maxlength="8000"
               rows="4"
               hidden
@@ -420,7 +419,7 @@
           <b id="estimate"></b><span id="briefIssue" role="status"></span>
           <small>另开话题，材料会发给所选成员的服务商，可能计费。</small>
         </div>
-        <button id="ownDraft" type="button">自己编辑</button>
+        <button id="ownDraft" type="button">另存到书房</button>
         <button id="runWork"></button>
       </div>
     </dialog>
@@ -448,7 +447,7 @@
           </g>
         </svg>
         <h1>来，开桌聊聊</h1>
-        <div>聊个话题，推敲一篇文章，或一起找个办法。</div>
+        <div>随便聊聊，或在发送键旁的菜单里选「圆桌讨论」和「找方案」。</div>
         <div id="ideas"></div></div
     ></template>
     <dialog id="preferencesPanel" aria-labelledby="preferencesTitle">

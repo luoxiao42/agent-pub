@@ -28,7 +28,7 @@ if(args.some(a=>a.includes("当前阶段"))||(!codex&&!args.includes("--prompt-f
 const stage=p.match(/当前阶段【(.+?)】/)[1];
 let text=stage+"原始意见";
 if(stage==="圆桌纪要")text="讨论结论和少数意见";
-if(stage==="独立审稿"&&!p.includes("讨论结论和少数意见"))process.exit(1);
+if(stage==="独立审稿"&&!p.includes("书房回写")&&!p.includes("讨论结论和少数意见"))process.exit(1);
 if(stage==="主编合稿")text=JSON.stringify({note:"读者意见",edits:[{line:1,text:"开头更好了",why:"具体"},{line:3,text:"改过的结尾",why:"简洁"}]});
 if(stage==="独立终审")text=["全文 = 相当","L1 A 更具体","L3 B 更简短"].join(String.fromCharCode(10));
 if(stage==="交叉验收")text="[PASS] 已比对";
@@ -103,12 +103,14 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("dialog", async (d) => {
+      if (d.message().startsWith("把所选修改保存为书房新版本"))
+        return d.accept();
       errors.push(d.message());
       await d.dismiss();
     });
     await page.goto("http://127.0.0.1:" + port);
     await page.waitForSelector("#ideas");
-    await page.click("#round");
+    await page.selectOption("#budget", "round");
     assert.equal(await page.locator("#workTitle").count(), 0);
     await page.fill("#goal", "哪一段有问题？");
     const original = "原文 <b>测试</b>\n\n原结尾";
@@ -155,13 +157,16 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await page.locator(".change input").last().uncheck();
     assert.match(await page.innerText("#assignments"), /已交 .*秒/);
     await page.click("#editDoc");
-    assert.equal(await page.inputValue("#articleText"), "开头更好了\n\n原结尾");
-    await page.fill("#articleText", "自己另加一段\n\n保留原结尾");
-    await page.click("#saveArticle");
-    await page.waitForFunction(() =>
-      current().manuscript?.text.includes("自己另加"),
-    );
-    await page.click("#closeWriter");
+    const editor = page.locator("#bookEditor .ProseMirror");
+    await editor.waitFor();
+    assert.equal(await editor.textContent(), "开头更好了原结尾");
+    await editor
+      .locator("p")
+      .first()
+      .click({ position: { x: 1, y: 8 } });
+    await page.keyboard.insertText("自己另加一段");
+    await page.click("#saveBook");
+    await page.click("#toPub");
     const selectedDownload = page.waitForEvent("download");
     await page.click("#getDraft");
     assert.equal(
@@ -214,12 +219,11 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
       await page.goto(url);
     }
     await restart();
-    await page.click("#write");
-    assert.equal(
-      await page.inputValue("#articleText"),
-      "自己另加一段\n\n保留原结尾",
-    );
-    await page.click("#closeWriter");
+    await page.click("#studyOpen");
+    await page.locator(".bookRow").first().click();
+    await editor.waitFor();
+    assert.equal(await editor.textContent(), "自己另加一段开头更好了原结尾");
+    await page.click("#toPub");
     await page.getByRole("button", { name: "独立终审" }).click();
     assert.equal(await page.isDisabled("#runBlind"), true);
     await page.selectOption("#candidate", "1");
@@ -260,7 +264,7 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
       await page.innerText("#paper"),
       /原文 <b>测试<\/b>[^]*改过的结尾/,
     );
-    await page.click("#solutions");
+    await page.selectOption("#budget", "solutions");
     assert.equal(await page.isChecked("#researchWeb"), true);
     await page.click("#searchBox summary");
     await page.fill("#goal", "比较两种方案");
@@ -299,10 +303,19 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     await restart();
     await page.selectOption("#viewDoc", "handoff");
     assert.equal(await page.inputValue(".promptEditor"), "只实现第一阶段");
-    await page.click("#edit");
-    await page.fill("#source", original);
+    await page.click("#studyOpen");
+    await page.click("#addBook");
+    await editor.focus();
+    await page.keyboard.insertText("原文 <b>测试</b>");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("原结尾");
+    await page.click("#reviewArticle");
+    await page.waitForSelector("#brief[open]");
+    assert.equal(await page.inputValue("#source"), original);
+    assert.equal(await page.inputValue("#background"), "");
     await page.fill("#goal", "保留原结尾");
-    await page.uncheck("#include");
+    assert.ok(await page.isHidden("#priorDiscussion"));
     await page.click("#runWork");
     await page.waitForFunction(() => current().work?.status === "paused");
     assert.match(await page.innerText("#workFailures"), /独立审稿/);
@@ -311,6 +324,30 @@ else for(const event of [{type:"thread.started",thread_id:"temp"},{type:"item.co
     assert.equal(await page.inputValue("#source"), original);
     assert.equal(await page.inputValue("#goal"), "保留原结尾");
     assert.equal(await page.evaluate(() => current().work.status), "stopped");
+    await page.keyboard.press("Escape");
+    await page.click("#studyOpen");
+    await editor.focus();
+    await page.keyboard.press("Enter");
+    await page.click("#bookTools [title=加粗]");
+    await page.keyboard.insertText("书房回写");
+    await page.click("#bookTools [title=加粗]");
+    await page.waitForSelector("#bookEditor strong");
+    await page.setInputFiles("#insertFile", "web/brand.png");
+    await page.waitForSelector("#bookEditor img");
+    await page.click("#reviewArticle");
+    await page.waitForSelector("#brief[open]");
+    await page.fill("#goal", "书房回写");
+    await page.selectOption("#passes", "1");
+    await page.click("#runWork");
+    await page.waitForFunction(() => current().work?.status === "done");
+    await page.click("#editDoc");
+    await page.waitForFunction(() =>
+      document.querySelector("#bookEditor").textContent.includes("开头更好了"),
+    );
+    await page.waitForSelector("#bookEditor img");
+    await page.waitForSelector("#bookEditor strong");
+    await page.selectOption("#bookMenu", "versions");
+    await page.locator("#marginBook > button").first().waitFor();
     assert.deepEqual(errors, []);
   },
 );

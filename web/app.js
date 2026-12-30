@@ -39,6 +39,30 @@ function btn(text, fn) {
   b.onclick = fn;
   return b;
 }
+function shortQuote(text) {
+  const t = text.trim();
+  const first =
+    t
+      .match(/^[^。！？!?\n]*?(?:[。！？!?]+[”’」』]*|\.(?=\s|$)|\n|$)/u)?.[0]
+      ?.trim() || t;
+  const line = Array.from(first).slice(0, 48).join("");
+  return line + (line.length < t.length ? "…" : "");
+}
+function foldedQuote(text) {
+  const d = el("details", "", "shortQuote"),
+    summary = el("summary", shortQuote(text));
+  d.append(summary, el("div", text));
+  d.ontoggle = () =>
+    (summary.textContent = d.open ? "收起原文" : shortQuote(text));
+  return d;
+}
+function appendReply(container, text) {
+  for (const part of text.split(/((?:^> [^\n]*(?:\n|$))+)/gm)) {
+    if (part.startsWith("> "))
+      container.append(foldedQuote(part.replace(/^> /gm, "").trim()));
+    else if (part) container.append(document.createTextNode(part));
+  }
+}
 function setQuote(n) {
   quote = n;
   photoHint();
@@ -47,7 +71,7 @@ function setQuote(n) {
   if (n === undefined) return;
   const p = current().posts[n];
   box.append(
-    el("span", "回复 " + (p.name || p.who) + " · " + p.text.slice(0, 60)),
+    el("span", "回复 " + (p.name || p.who) + " · " + shortQuote(p.text)),
     btn("×", () => setQuote()),
   );
   input.focus();
@@ -434,7 +458,7 @@ function openApartment() {
   if (apartment) return closeApartment();
   if (!snapshot?.hasApartment || inPanel || !current()) return;
   const frame = el("iframe", "");
-  writing.close();
+
   frame.title = "潮汐公寓 · 五人海景房";
   frame.setAttribute("sandbox", "allow-scripts");
   const notice = $("#apartmentLoad");
@@ -608,6 +632,7 @@ function render() {
     modeKey = r.id + r.free;
     $("#budget").value =
       r.light && !r.work ? "light" : r.free ? "free" : "group";
+    $("#budget").dataset.chat = $("#budget").value;
     hint();
   }
   if (r.direct) hint();
@@ -635,7 +660,7 @@ function render() {
                 : "") + roomTitle(room),
             room === r ? "active" : "",
           );
-          if (room.manuscript?.text) b.classList.add("hasManuscript");
+
           b.classList.toggle("pinned", !!room.pinned);
           b.title = room.title + (room.pinned ? " · 已置顶" : "");
           b.dataset.room = room.id;
@@ -747,7 +772,7 @@ function render() {
       if (post.quote !== undefined) {
         const q = r.posts[post.quote];
         const excerpt = btn(
-          (q.name || q.who) + " · " + q.text.slice(0, 100),
+          (q.name || q.who) + " · " + shortQuote(q.text),
           () => locateMessage(post.quote),
         );
         excerpt.className = "excerpt";
@@ -766,6 +791,10 @@ function render() {
           r.work,
         );
         body.append(content);
+      } else if (post.who !== "你") {
+        const content = el("div", "", "text");
+        appendReply(content, post.text);
+        body.append(content);
       } else body.append(el("div", post.text, "text"));
       if (post.article) {
         const link = btn(
@@ -781,7 +810,9 @@ function render() {
         link.className = "articleLink";
         const preview = el("div", "", "articlePreview");
         preview.hidden = true;
-        const edit = btn("用这版继续写", () => writing.open(post.article));
+        const edit = btn("用这版继续写", () =>
+          window.study.newFrom(post.article, r.id),
+        );
         preview.append(edit, el("div", post.article, "text"));
         body.append(link, preview);
       }
@@ -847,6 +878,8 @@ function render() {
         btn("回复", () => setQuote(index)),
         btn("记住", () => writing.remember(r, post)),
       );
+      if (!inPanel && !r.direct)
+        controls.append(btn("带回书房", () => window.study.take(post)));
       if (!r.direct && r.members.includes(post.who))
         controls.append(
           btn("@" + r.profiles[post.who].alias, () => mention(post.who)),
@@ -1260,6 +1293,14 @@ function hint() {
               : "本次最多 " + value + " 条回复";
 }
 $("#budget").onchange = () => {
+  const menu = $("#budget"),
+    choice = menu.value;
+  if (["round", "solutions"].includes(choice)) {
+    menu.value = menu.dataset.chat || "group";
+    openBrief(choice);
+    return;
+  }
+  menu.dataset.chat = choice;
   networkHint();
   hint();
   photoHint();
@@ -1309,6 +1350,7 @@ $("form").onsubmit = async (e) => {
           : mode === "free" || (mode === "0" && current()?.free)
             ? "free"
             : "group";
+      $("#budget").dataset.chat = $("#budget").value;
       hint();
     }
   } catch (err) {
@@ -1536,7 +1578,6 @@ const manager = $("#historyManager"),
 const selectedRooms = new Map();
 const hasDraft = (r) =>
   (r.direct && !inPanel && panel?.contentWindow?.privateView?.draft(r.id)) ||
-  writing.dirty(r.id) ||
   photoDrafts.has(r.id) ||
   !!(r.id === id ? input.value : drafts.get(r.id))?.trim();
 const lockedRoom = (r) => r.phase !== "idle" || working(r);
@@ -1599,7 +1640,7 @@ function showHistory() {
         "small",
         [
           r.id === id ? "当前" : "",
-          hasDraft(r) ? "有草稿" : r.manuscript?.text ? "有文稿" : "",
+          hasDraft(r) ? "有草稿" : "",
           check.disabled ? "未结束" : "",
           historyDate.format(r.updated),
           r.posts.length + " 条消息",
@@ -1682,9 +1723,7 @@ function confirmRemoval(list) {
       titles,
       list.length > 5 ? "另有 " + (list.length - 5) + " 个话题" : "",
       count ? "其中 " + count + " 个话题有未发送的草稿，也会丢失。" : "",
-      list.some((r) => r.manuscript?.text)
-        ? "保存的个人文稿也会一并删除，请先下载。"
-        : "",
+      "书房里的文章会保留。",
       "本地记录和对应的 Token 统计将一起删除，无法撤销。独立终审副本、CLI 和服务商记录不受影响。",
     ]
       .filter(Boolean)
@@ -1917,7 +1956,7 @@ $("#forget").onclick = async () => {
 $("#summary").onclick = () => {
   if (input.value.trim() && !confirm("替换正在编辑的草稿？")) return;
   input.value = "请总结当前话题，分别列出共识、分歧和待办。没提到的不要编造。";
-  $("#budget").value = "1";
+  $("#budget").value = $("#budget").dataset.chat = "1";
   hint();
   freeze();
   input.focus();
@@ -2245,7 +2284,6 @@ function renderReview(container, text, w, jump = true) {
         jump
       ) {
         const link = btn(word, () => {
-          writing.close();
           $("#desk").hidden = false;
           $("#viewDoc").value =
             w.blind && w.results[0]?.text.includes("## " + word + " ·")
@@ -2302,7 +2340,7 @@ const briefs = {
     ],
   },
   edit: {
-    title: "协作改稿",
+    title: "全文审稿",
     intro: "大家先审稿，主编再合稿。你可以逐处对比、决定采纳哪些修改。",
     question: "想怎么改？（选填）",
     example:
@@ -2317,9 +2355,10 @@ const briefs = {
     ],
   },
 };
+let reviewingBook;
 function openBrief(
   mode,
-  { restart = false, carry = false, manuscript = "" } = {},
+  { restart = false, carry = false, manuscript = "", origin } = {},
 ) {
   // A jury is a single-reader snapshot. Start new group tasks at its source.
   const parent = current()?.work?.blind?.parent;
@@ -2330,6 +2369,7 @@ function openBrief(
     edit = mode === "edit",
     solutions = mode === "solutions",
     config = briefs[mode];
+  reviewingBook = origin;
   workMode = mode;
   $("#brief").classList.toggle("editing", edit);
   $("#kind").textContent = config.title;
@@ -2359,14 +2399,30 @@ function openBrief(
   showSource(edit);
   showRoles(false);
   const summary = w?.results.find((x) => x.stage === "圆桌纪要")?.text;
-  $("#background").value = (
-    summary ||
-    r.posts
-      .slice(r.since)
-      .map((p) => (p.name || p.who) + " · " + p.text)
-      .join("\n")
-  ).slice(-8000);
-  $("#include").checked = carry && !!summary;
+  $("#contextLabel").textContent = origin
+    ? "参考本文读者意见"
+    : restart
+      ? "参考上次改稿要求"
+      : summary
+        ? "参考圆桌纪要"
+        : "参考当前聊天";
+  $("#background").value = origin
+    ? origin.notes
+    : (
+        summary ||
+        r.posts
+          .slice(r.since)
+          .map((p) => (p.name || p.who) + " · " + p.text)
+          .join("\n")
+      ).slice(-8000);
+  $("#include").checked = !origin && carry && !!summary;
+  $("#source").readOnly = !!origin;
+  $("#loadFile").hidden = !!origin;
+  if (origin) {
+    $("#ownDraft").hidden = true;
+    $("#briefIntro").textContent =
+      "按段审阅正文，不发送配图和素材。确认采纳后可带回原文，保留旧版。";
+  }
   $("#include").disabled = !$("#background").value;
 
   if (restart) {
@@ -2422,7 +2478,7 @@ function openBrief(
     $(".briefOptions").scrollTop =
     $("#briefBody").scrollTop =
       0;
-  const primary = edit ? $("#source") : $("#goal");
+  const primary = edit && !origin ? $("#source") : $("#goal");
   primary.focus({ preventScroll: true });
   primary.setSelectionRange(0, 0);
   primary.scrollTop = 0;
@@ -2460,7 +2516,7 @@ function estimate() {
   const size = $("#source").value.length,
     question = $("#goal").value.trim();
   if (size && $("#source").hidden) showSource(true);
-  $("#useManuscript").hidden = !!size || !writing.manuscript();
+  $("#useManuscript").hidden = !!size || !!reviewingBook;
   $("#sourceCount").textContent = size.toLocaleString() + " / 30,000";
   $("#moveMaterial").hidden =
     edit ||
@@ -2563,25 +2619,24 @@ $("#lookup").onclick = async () => {
     $("#lookup").disabled = false;
   }
 };
-$("#solutions").onclick = () => openBrief("solutions");
-$("#round").onclick = () => openBrief("round");
-$("#edit").onclick = () => openBrief("edit");
 $("#loadFile").onclick = () => $("#sourceFile").click();
-$("#useManuscript").onclick = () => {
-  $("#source").value = writing.manuscript() || "";
-  estimate();
-  $("#source").focus();
-};
+$("#useManuscript").onclick = () =>
+  window.study.pick((text) => {
+    $("#source").value = text;
+    showSource(true);
+    estimate();
+    $("#source").focus();
+  });
 $("#ownDraft").onclick = () => {
-  const text = $("#source").value;
-  if (text.length > 40000) return alert("个人文稿最多 40,000 字符");
-  if (writing.open(text || undefined)) $("#brief").close();
+  $("#brief").close();
+  window.study.newFrom($("#source").value, id);
 };
 $("#brief").oninput = (e) => {
   if (e.target !== $("#leader")) estimate();
 };
 document.addEventListener("keydown", (e) => {
   if (
+    e.target.closest?.("#study") ||
     !(e.metaKey || e.ctrlKey) ||
     e.isComposing ||
     e.altKey ||
@@ -2944,6 +2999,7 @@ document.addEventListener("dragover", (e) => {
 document.addEventListener("drop", (e) => {
   if (!e.dataTransfer.types.includes("Files")) return;
   e.preventDefault();
+  if (e.target.closest?.("#study")) return;
   if (editor.open) return loadAvatar(e.dataTransfer.files[0]);
   if (!online || $("dialog[open]:not(#brief)") || !$("#brief")) return;
   const files = e.dataTransfer.files;
@@ -2952,7 +3008,7 @@ document.addEventListener("drop", (e) => {
   if (files.length !== 1 || !/[.](txt|md|markdown)$/i.test(files[0].name))
     return alert("请拖入一个 TXT 或 Markdown 文件");
   if (inPanel) return alert("请将稿件拖到群聊区");
-  if (!$("#writer").hidden && !$("#brief").open) return writing.load(files[0]);
+
   importText(files[0], true);
 });
 $("#sourceFile").onchange = (e) => {
@@ -2977,7 +3033,9 @@ async function importText(file, dropped = false) {
   if (text.includes("\u0000") || text.includes("\ufffd"))
     return alert("请使用 UTF-8 文本");
   if (text.length > 30000) return alert("请使用不超过 30,000 字符的文本");
-  if (dropped && !$("#brief").open) openBrief("edit");
+  if (dropped && !$("#brief").open)
+    return window.study.newFrom(text, id, /\.md$/i.test(file.name));
+  if (reviewingBook) return;
   if ($("#source").value && !confirm("替换当前材料？")) return;
   $("#source").value = text;
 
@@ -2990,6 +3048,9 @@ $("#runWork").onclick = async () => {
   try {
     const next = await act("work", {
       work: {
+        ...(reviewingBook
+          ? { book: { id: reviewingBook.id, rev: reviewingBook.rev } }
+          : {}),
         mode: workMode === "solutions" ? "round" : workMode,
         goal: goal || briefs[workMode].fallback,
         ...(!goal && workMode !== "edit"
@@ -3012,6 +3073,7 @@ $("#runWork").onclick = async () => {
       },
     });
     $("#brief").close();
+    window.study?.leave();
     select(next);
   } finally {
     if ($("#brief").open) estimate();
@@ -3023,7 +3085,6 @@ $("#wideDesk").onclick = () => {
 };
 $("#hideDesk").onclick = () => ($("#desk").hidden = true);
 $("#showDesk").onclick = () => {
-  if (!$("#writer").hidden) return writing.close();
   if (apartment) {
     closeApartment();
     $("#desk").hidden = false;
@@ -3097,7 +3158,6 @@ function workView(r) {
       ? "查看定稿"
       : "预览全文";
   $("#readDraft").onclick = () => {
-    writing.close();
     closeApartment();
     $("#desk").hidden = false;
     if (w.versions.length && !final) reviewDraft(w).view = "preview";
@@ -3432,7 +3492,9 @@ function showDocument() {
     !!w.blind ||
     current().archived ||
     !(diffs || n === "final" || n === "summary" || /^\d+$/.test(n));
-  editDoc.onclick = () => writing.open(diffs ? selectedText(w) : text);
+  editDoc.textContent = "带回书房";
+  editDoc.onclick = () =>
+    window.study.bringBack(id, w, diffs ? selectedText(w) : text);
   const save = $("#saveDoc"),
     copy = $("#copyDoc");
   const preview = diffs && reviewDraft(w).view === "preview";

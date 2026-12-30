@@ -989,6 +989,8 @@ const slope0 = pt(A - 0.112, Z),
 
 // Character-space measurements in units of one standing height. Each character
 // has its own rest pose. No texture or vertex data is fetched by the scene.
+// irisFit: X offset, half spacing, Y offset, radius relative to the eye line.
+// mouthFit: centre of the baked mouth and radii of the area to resurface.
 // lashLine: half width, height at centre, arch, outward tilt of open lashes.
 // shutLine: centre height and bend for relaxed and smiling eyes.
 // contour: face depth, curvature, lash weight, outer flick.
@@ -1001,6 +1003,8 @@ const slope0 = pt(A - 0.112, Z),
 const cast = [
   {
     id: "gpt",
+    irisFit: [0.008, 0.083, -0.022, 0.03],
+    mouthFit: [0.005, -0.087, 0.016, 0.008],
     label: "龙娘",
     color: 0xc9a9eb,
     size: 1.62,
@@ -1024,6 +1028,8 @@ const cast = [
   },
   {
     id: "gem",
+    irisFit: [0.002, 0.069, -0.005, 0.03],
+    mouthFit: [0.004, -0.06, 0.03, 0.023],
     label: "Gemini",
     color: 0xa88bef,
     size: 1.56,
@@ -1078,6 +1084,8 @@ const cast = [
   },
   {
     id: "grok",
+    irisFit: [0.011, 0.068, -0.004, 0.025],
+    mouthFit: [0.011, -0.065, 0.034, 0.023],
     label: "Grok",
     color: 0xffbd79,
     size: 1.58,
@@ -1101,6 +1109,8 @@ const cast = [
   },
   {
     id: "claude",
+    irisFit: [-0.003, 0.08, 0.002, 0.032],
+    mouthFit: [-0.002, -0.06, 0.016, 0.009],
     label: "Claude",
     color: 0xff926a,
     size: 1.57,
@@ -1269,11 +1279,23 @@ function face(p) {
       0.078,
       0.041,
     );
-  } else if (p.id === "fish" || p.id === "gem") {
+  } else if (p.id === "fish") {
+    // The open smile and sockets share a few pinholes along their UV seams.
+    ball(
+      p.head,
+      flat(0xe5bfc4),
+      0,
+      p.eye - p.head.position.y - p.trunk.position.y - 0.027,
+      0.129,
+      0.122,
+      0.082,
+      0.041,
+    );
+  } else if (p.id === "gem") {
     // Hide pinholes in the closed lid without covering the recessed open eyes.
     p.lidBacking = ball(
       p.head,
-      flat(p.id === "gem" ? 0xe6c1c5 : 0xdfbfc5),
+      flat(0xe6c1c5),
       0,
       p.eye - p.head.position.y - p.trunk.position.y,
       p.contour[0] - 0.073,
@@ -1287,16 +1309,27 @@ function face(p) {
     m.defines = { ...m.defines, FISH_GLOW: 1 };
     p.eyeLight = { value: 0.48 };
     p.wideEyes = { value: 0 };
+  } else {
+    if (p.id === "grok") m.defines = { ...m.defines, GROK_FACE: 1 };
+    p.accent = { value: 0 };
   }
   if (p.id === "gem") {
     m.defines = { ...m.defines, GEM_SPARK: 1 };
     p.eyeLight = { value: 0 };
   }
+  p.gaze = new T.Vector2();
   p.expression = emote.value;
   p.mood = new T.Vector2();
   m.onBeforeCompile = (s) => {
     if (p.eyeLight) s.uniforms.eyeLight = p.eyeLight;
-    if (p.wideEyes) s.uniforms.wideEyes = p.wideEyes;
+    if (p.wideEyes) {
+      s.uniforms.wideEyes = p.wideEyes;
+    } else {
+      s.uniforms.accent = p.accent;
+      s.uniforms.irisFit = { value: new T.Vector4(...p.irisFit) };
+      s.uniforms.mouthFit = { value: new T.Vector4(...p.mouthFit) };
+    }
+    s.uniforms.gaze = { value: p.gaze };
     s.uniforms.expression = emote;
     s.uniforms.mood = { value: p.mood };
     s.uniforms.eyes = eyes;
@@ -1318,9 +1351,22 @@ function face(p) {
     const attributes = `
       varying vec3 rest, lidNormal;
       uniform vec3 eyes,expression;
-      uniform vec2 mood;
+      uniform vec2 mood,gaze;
       #ifdef FISH_GLOW
       uniform float wideEyes;
+
+      // Rebuild the recessed, permanently open mouth on the curved muzzle.
+      float muzzle(vec3 pt) {
+        vec2 uv = (pt.xy-eyes.xy+vec2(.001,.063))/vec2(.034,.026);
+        return smoothstep(.128,.155,pt.z)*(1.-smoothstep(1.,1.48,length(uv)));
+      }
+      #else
+      uniform vec4 irisFit,mouthFit;
+      uniform float accent;
+      float muzzle(vec3 pt) {
+        vec2 uv=(pt.xy-eyes.xy-mouthFit.xy)/mouthFit.zw;
+        return smoothstep(.073,.102,pt.z)*(1.-smoothstep(.92,1.36,length(uv)));
+      }
       #endif
       float lidAmount(float x){
         return max(expression.x,mood.x*(1.-smoothstep(-.026,.006,x-eyes.x)));
@@ -1353,7 +1399,13 @@ function face(p) {
         #ifdef FISH_GLOW
         // Open the sculpted lids around the iris. Carry the brow and tips of
         // the fringe with the upper lash, easing out before the temples.
-        if(wideEyes>0. && rest.z>.08 && abs(rest.y-eyes.y)<.133){
+        float chin=rest.y-eyes.y;
+        float mid=rest.x-eyes.x;
+        if(abs(mid)<.055 && abs(chin+.063)<.04) {
+          float surface=.211-1.58*mid*mid-2.85*(chin+.029)*(chin+.029);
+          transformed.z=mix(rest.z,surface,muzzle(rest));
+        }
+        if(rest.z>.08 && abs(chin)<.133){
           float dy=rest.y-eyes.y;
           float dx=abs(rest.x-eyes.x-.004);
           float d=(dx-.074)/.056;
@@ -1366,7 +1418,30 @@ function face(p) {
           float side=1.-smoothstep(.124,.17,dx);
           lift+=.015*(1.-smoothstep(.018,.054,dx))*smoothstep(.19,.218,rest.z);
           float band=smoothstep(-.064,-.021,dy)*(1.-smoothstep(.044,.132,dy));
-          transformed.y+=wideEyes*(1.-blink)*lift*band*side*smoothstep(.08,.126,rest.z);
+          // Smooth the ridges across the iris without pulling the fringe into the eye.
+          float socket=(1.-smoothstep(.024,.044,abs(dy+.004)))*
+            (1.-smoothstep(.032,.055,abs(dx-.076)))*smoothstep(.135,.173,rest.z)*
+            (1.-smoothstep(.211,.221,rest.z));
+          transformed.z=mix(transformed.z,.208-1.67*mid*mid,socket*.86);
+          float openEye=mix(.51,.96,wideEyes);
+          transformed.y+=openEye*(1.-blink)*lift*band*side*smoothstep(.08,.126,rest.z);
+        }
+        #else
+        // Keep the two permanently open mouths on the cheeks' surface in profile.
+        vec2 facePos=rest.xy-eyes.xy;
+        #if defined(GROK_FACE) || defined(GEM_SPARK)
+        if(abs(facePos.x)<.061 && abs(facePos.y+.063)<.04) {
+          float surface=contour.x-.004-contour.y*facePos.x*facePos.x;
+          transformed.z=mix(rest.z,surface,muzzle(rest));
+        }
+        #endif
+        // Ease the deeply sculpted sockets forward, leaving the fringe untouched.
+        if(rest.z>.08 && abs(facePos.y)<.064) {
+          vec2 d=vec2(abs(facePos.x-irisFit.x)-irisFit.y,facePos.y-irisFit.z);
+          float socket=(1.-smoothstep(.94,1.7,length(d)/irisFit.w))*
+            smoothstep(.08,.116,rest.z)*(1.-smoothstep(lid.w-.013,lid.w,rest.z));
+          float surface=contour.x-contour.y*facePos.x*facePos.x-1.8*facePos.y*facePos.y;
+          transformed.z=mix(transformed.z,surface,.84*socket);
         }
         #endif
         // Lift the recessed iris into the rounded surface of a closed lid.
@@ -1381,7 +1456,7 @@ function face(p) {
           float w=(1.-smoothstep(.99,1.33,bound))*smoothstep(.06,.1,rest.z)
             *(1.-smoothstep(cap,cap+.009,rest.z));
           w*=smoothstep(-.013,.002,templeGap(rest));
-          transformed.z=mix(rest.z,dome,w*smoothstep(.12,.94,blink));
+          transformed.z=mix(transformed.z,dome,w*smoothstep(.12,.94,blink));
         }`,
         );
     s.fragmentShader =
@@ -1402,6 +1477,16 @@ function face(p) {
    float front=smoothstep(.06,.10,rest.z);
    float aa=clamp(fwidth(h)*.56,.001,.012);
    float smoothLid=0.;
+   float mouthMask=0.;
+   #ifdef FISH_GLOW
+   if(a<.055 && abs(h+.063)<.04) {
+   #else
+   if(a<.061 && abs(h+.066)<.046) {
+   #endif
+     mouthMask=muzzle(rest);
+     vec3 tone=mix(skinTone,cheekTone,.16+.21*smoothstep(.02,.055,a));
+     diffuseColor.rgb=mix(diffuseColor.rgb,tone,mouthMask);
+   }
    if(blink>0. && front>0. && abs(x)<1.68 && abs(h)<.08) {
      // Cover the baked iris progressively, leaving the bangs in front of it.
      float reach=h>0.?lid.y:lid.z;
@@ -1526,6 +1611,7 @@ function face(p) {
         .replace(
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
+    smoothLid=max(smoothLid,mouthMask);
     if(smoothLid>0.) normal = normalize(mix(normal,normalize(lidNormal),smoothLid));`,
         )
         .replace(
@@ -1533,8 +1619,117 @@ function face(p) {
           `
    outgoingLight=mix(outgoingLight,diffuseColor.rgb,.43);
    outgoingLight=mix(outgoingLight,vec3(1.,.18,.25),.51*expression.y*front*(1.-smoothstep(.005,.036,length(vec2(a-.099,h+.052)))));
-   float lip=length(vec2((rest.x-eyes.x)*1.18,h+.058));
-   outgoingLight=mix(outgoingLight,vec3(.52,.11,.13),expression.z*front*(1.-smoothstep(.011,.016,lip)));
+   #ifdef FISH_GLOW
+   if(mouthMask>0.) {
+     float joy=max(expression.y,mood.x);
+     float speech=expression.z;
+     float gasp=wideEyes*(1.-mood.y)*(1.-.53*joy);
+     float part=max(speech,.58*gasp);
+     float radius=.0165+.005*joy+.004*speech-.007*gasp;
+     float u=(rest.x-eyes.x+.001)/radius;
+     float bend=(.005+.003*joy)*(1.-gasp);
+     float curve=bend*(min(1.,u*u)-.50)+.00135*(1.-smoothstep(0.,.52,abs(u)))*(1.-smoothstep(.0,.32,part));
+     float height=(.013+.003*joy)*part;
+     float y=h+.058-curve;
+     float edge=length(vec2(max(0.,abs(u)-1.)*radius, y))-
+       max(.63*aa,.00155)*(1.-.58*smoothstep(.72,1.06,abs(u)));
+     float dist=length(vec2(u,(y+.26*height)/(.00165+height)));
+     float ink=mix(edge,(dist-1.)*(.00165+height),smoothstep(.0,.26,part));
+     float tongue=1.-smoothstep(.67,1.04,length(vec2(u*1.12,(y+height*1.19)/(.001+height))));
+     vec3 lip=mix(vec3(.235,.049,.066),vec3(.96,.23,.25),tongue*smoothstep(.05,.55,part));
+     outgoingLight=mix(outgoingLight,lip,(1.-smoothstep(-aa,aa,ink))*mouthMask);
+   }
+   #else
+   if(front>0. && a<.055 && abs(h+.066)<.046){
+     float joy=max(expression.y,mood.x);
+     float speech=expression.z;
+     float dx=rest.x-eyes.x-mouthFit.x;
+     // The upper lip stays readable even between syllables.
+     #ifdef CLAUDE_LIDS
+     float radius=.012+.007*joy+.007*accent+.004*speech;
+     float u=dx/radius;
+     float curve=(.0025+.003*joy)*(u*u-.48)+.008*accent*max(u,0.)*u;
+     float height=.010*speech;
+     float y=h+.060-curve;
+     #elif defined(GROK_FACE)
+     float radius=.021+.004*joy+.003*accent;
+     float u=dx/radius;
+     float curve=(.005+.002*joy)*(u*u-.5)+.004*u;
+     float height=.012*speech+(.005*accent+.004*joy)*(1.-speech);
+     float y=h+.060-curve;
+     #elif defined(GEM_SPARK)
+     float radius=.020+.004*joy+.002*speech;
+     float u=dx/radius;
+     float arch=2.*min(sqrt(u*u+.009),1.)-1.;
+     float curve=.0047*(arch*arch-.48)*(1.-.76*speech);
+     float height=.013*speech+(.006*accent+.006*joy)*(1.-speech);
+     float y=h+.053-curve;
+     #else
+     float radius=.010+.006*joy-.002*accent;
+     float u=dx/radius;
+     float curve=(.001+.005*joy)*(u*u-.48);
+     float height=.009*speech+.003*accent*(1.-speech);
+     float y=h+.081-curve;
+     #endif
+     float halfH=.0016+height;
+     float dist=length(vec2(u,(y+.47*height)/halfH));
+     float ink=max((dist-1.)*min(radius,halfH),abs(dx)-radius);
+     float tongue=1.-smoothstep(.75,1.,length(vec2(u*1.17,(y+height*1.4)/halfH)));
+     vec3 lip=mix(vec3(.23,.046,.064),vec3(.95,.22,.26),tongue*smoothstep(.001,.006,height));
+     #if defined(GROK_FACE) || defined(GEM_SPARK)
+     float tooth=max(abs(dx-.46*radius)*1.6-.004-y,y-.004);
+     lip=mix(lip,vec3(1.,.92,.83),(1.-smoothstep(-aa,aa,tooth))*smoothstep(.002,.005,height));
+     #endif
+     outgoingLight=mix(outgoingLight,lip,front*(1.-smoothstep(-aa,aa,ink)));
+   }
+   if(front>0. && abs(x)<1. && abs(h)<.061 && blink<.94){
+     vec2 uv=vec2(rest.x-eyes.x-irisFit.x,h-irisFit.z);
+     uv.x-=sign(uv.x)*irisFit.y;
+     uv/=irisFit.w;
+     vec2 q=uv-gaze;
+     float cap;
+     vec2 gleam;
+     #ifdef CLAUDE_LIDS
+     cap=.026-.016*x*x-.004*accent;
+     vec3 dark=vec3(.22,.041,.015), base=vec3(.99,.32,.032), glow=vec3(1.,.79,.21);
+     vec2 scale=vec2(.34,.46-.07*accent);
+     gleam=vec2(-.31,.29);
+     #elif defined(GROK_FACE)
+     cap=.019-.016*x*x;
+     vec3 dark=vec3(.018,.028,.145), base=vec3(.044,.22,.72), glow=vec3(.18,.83,1.);
+     vec2 scale=vec2(.375,.51);
+     gleam=vec2(.36,.32);
+     #elif defined(GEM_SPARK)
+     cap=.027-.024*x*x;
+     bool left=rest.x<eyes.x;
+     vec3 dark=left?vec3(.145,.022,.19):vec3(.29,.094,.021);
+     vec3 base=left?vec3(.68,.13,.55):vec3(.97,.45,.055);
+     vec3 glow=left?vec3(1.,.48,.81):vec3(1.,.83,.29);
+     vec2 scale=vec2(.25,.46);
+     gleam=vec2(-.30,.40);
+     #else
+     cap=.001;
+     vec3 dark=vec3(.145,.088,.26), base=vec3(.43,.27,.67), glow=vec3(.81,.67,1.);
+     vec2 scale=vec2(.30,.35);
+     gleam=vec2(-.33,.29);
+     #endif
+     float r=length(uv);
+     float vis=front*(1.-smoothLid)*(1.-smoothstep(.55,.94,blink))*
+       (1.-smoothstep(.84,1.07,r))*(1.-smoothstep(cap-.004,cap+.001,h))*
+       (1.-smoothstep(lid.w-.002,lid.w+.003,rest.z));
+     vec3 iris=mix(dark,base,smoothstep(-.49,.52,-uv.y));
+     iris=mix(iris,glow,.91*(1.-smoothstep(.14,.65,length(q-vec2(.0,-.78)))));
+     iris=mix(iris,dark,.58*smoothstep(.74,1.,r));
+     float soft=clamp(aa/irisFit.w,.035,.32);
+     float pupil=length(q/scale);
+     iris=mix(iris,dark*.47,1.-smoothstep(.78,1.07+soft,pupil));
+     vec2 light=q-gleam;
+     light.y*=1.23;
+     float glint=1.-smoothstep(.14-soft,.18+soft,length(light));
+     glint+=.82*(1.-smoothstep(.06-soft,.09+soft,length(q+gleam)));
+     outgoingLight=mix(outgoingLight,iris+vec3(1.14,1.12,1.06)*glint,vis);
+   }
+   #endif
    #ifdef GEM_SPARK
    if(eyeLight>0. && front>0. && blink<.6 && abs(x)<.96 && abs(h)<.038){
      vec2 d=abs(vec2(off-.003,h+.003)/vec2(.019,.028));
@@ -1544,45 +1739,45 @@ function face(p) {
    }
    #endif
    #ifdef FISH_GLOW
-   // Keep the emissive crescent on the original blue iris, under the eyelids.
-   if (front>0. && abs(h)<.036 && abs(x)<.92 && blink<.98) {
-     float dx=rest.x-eyes.x-.004;
-     vec2 iris=vec2((abs(dx)-.072)/.032,(-h-.002)/.031);
-     float r=length(iris);
-     vec3 pigment=diffuseColor.rgb;
-     float blue=smoothstep(.025,.135,pigment.b-max(pigment.r,pigment.g));
-     float aperture=(1.-smoothstep(.91,1.09,r))*smoothstep(-.56,-.26,iris.y);
-     float visible=front*(1.-smoothLid)*(1.-smoothstep(.50,.98,blink));
-     float lower=smoothstep(-.18,.6,iris.y);
-     float ring=1.-smoothstep(.02,.19,abs(r-.59));
-     float halo=1.-smoothstep(.07,.63,length(iris-vec2(0.,.52)));
-     float pupil=1.-smoothstep(.11,.28,length(iris*vec2(1.13,.82)));
-     float light=blue*aperture*(.056+.21*halo+.50*ring*lower+.20*lower)*(1.-pupil);
-     vec2 d=abs(iris-vec2(.48,.32));
-     float star=1.-smoothstep(.009,.026,(d.x+.058)*(d.y+.058));
-     float spill=(1.-smoothstep(.43,1.19,r))*lower;
-     outgoingLight*=1.-.50*pupil*blue*visible;
-     // Keep the pupil round and the lower rim blue as the lid rises.
-     float alert=wideEyes*(1.-blink);
-     vec2 pupilUV=vec2((abs(dx)-.072)/.033,(h+.006)/.018);
-     float radius=length(pupilUV);
-     float core=1.-smoothstep(.34,.56,radius);
-     float dist=length(vec2(pupilUV.x,pupilUV.y*.79));
-     float irisEdge=smoothstep(.84,1.11,dist);
-     float lowerEdge=irisEdge*smoothstep(.015,.13,pigment.b-pigment.r)*smoothstep(-.16,.28,-pupilUV.y);
-     outgoingLight=mix(outgoingLight,vec3(.022,.096,.27),visible*alert*lowerEdge*.82);
-     vec3 deep=vec3(.005,.023,.109);
-     outgoingLight=mix(outgoingLight,deep,visible*alert*core);
-
-     outgoingLight+=visible*eyeLight*(light*(1.-.52*alert)*vec3(.048,.70,1.57)
-       +blue*star*(1.-.92*mood.y)*vec3(1.18,1.1,1.)+spill*vec3(0.,.046,.102));
+   // Match the blue pigment of the original iris. The raised lash and
+   // the animated upper and lower lids always occlude the new highlights.
+   if(front>0. && abs(h)<.035 && abs(x)<.82 && blink<.98) {
+     float dx=rest.x-eyes.x-.003;
+     float side=sign(dx);
+     vec2 uv=vec2((dx-side*.076)/.032,(h+.005)/.022);
+     vec2 q=uv-gaze+vec2(.054*side,.016);
+     float r=length(q);
+     float highlight=(1.-smoothstep(.014,.019,h))*smoothstep(.08,.32,diffuseColor.r);
+     float top=max(1.-smoothstep(.003,.011,h),highlight);
+     float boundary=1.-smoothstep(.95,1.15,length(vec2(uv.x,uv.y*.94)));
+     float vis=front*(1.-smoothLid)*boundary*top;
+     float blue=smoothstep(.01,.11,diffuseColor.b-diffuseColor.r);
+     vis*=max(max(blue,highlight),1.-smoothstep(.83,1.,length(uv)));
+     vec3 iris=mix(vec3(.028,.054,.226),vec3(.043,.35,.85),smoothstep(.01,.91,-q.y));
+     float rim=1.-smoothstep(.05,.22,abs(r-.75));
+     float shine=smoothstep(.1,.84,-q.y);
+     iris+=rim*shine*vec3(.065,.41,.55)*eyeLight;
+     iris=mix(iris,vec3(.017,.035,.15),smoothstep(.83,1.04,r));
+     float pupil=1.-smoothstep(.395,.495,length(q*vec2(1.,.96+.19*wideEyes)));
+     iris=mix(iris,vec3(.007,.013,.067),pupil);
+     vec2 light=q-vec2(-.34,.34);
+     light.y*=1.24+.3*wideEyes;
+     vec2 sparkle=abs(q-vec2(.42,-.41));
+     float star=1.-smoothstep(.014,.031,(sparkle.x+.052)*(sparkle.y+.054));
+     float glint=1.-smoothstep(.15,.218,length(light));
+     glint+=.76*(1.-smoothstep(.022,.085,length(q-vec2(-.58,.10))));
+     glint+=star*min(1.,eyeLight*eyeLight);
+     iris+=vec3(1.17,1.15,1.07)*glint*(1.-.8*mood.y);
+     outgoingLight=mix(outgoingLight,iris,vis);
    }
    #endif
-   if(mood.y>.001 && front>0. && blink<.83 && abs(h)<.034 && abs(x)<.82){
+   if(mood.y>.001 && front>0. && blink<.83 && abs(h)<.046 && abs(x)<.82){
      // A gold four-point catchlight centred in each iris, masked by its own lid.
-     vec2 q=abs(vec2(off,h+.005)/vec2(.022,.023));
      #ifdef FISH_GLOW
+     vec2 q=abs(vec2(off,h+.005)/vec2(.022,.023));
      q.y*=1.+.68*wideEyes;
+     #else
+     vec2 q=abs(vec2(abs(rest.x-eyes.x-irisFit.x)-irisFit.y,h-irisFit.z)/vec2(.021,.022));
      #endif
      float edge=(q.x+.17)*(q.y+.17);
      float star=(1.-smoothstep(.17,.24,edge))*(1.-smoothstep(.78,1.,max(q.x,q.y)));
@@ -1835,7 +2030,8 @@ function travel(p, dt) {
 function blinkAmount(p, cozy, age) {
   if (cozy) {
     p.blinkAt = time + 1.35 + 0.21 * p.index;
-    return ramp(0.06, 0.27, age) * (1 - ramp(1.68, 2.22, age));
+    const delay = p.id === "claude" ? 1.16 : 0;
+    return ramp(0.06, 0.27, age - delay) * (1 - ramp(1.68, 2.22, age));
   }
   const elapsed = (time - p.blinkAt) * (1 + 0.08 * sin(p.offset));
   if (elapsed < 0) return 0;
@@ -3200,6 +3396,40 @@ function idleTricks(p) {
     }
   }
 }
+// Gaze moves first. Ease back instead of snapping when a reply interrupts a look.
+function faceAct(p, t, age, dt, thought, talk) {
+  const beat = p.reaction ? age : t % 7.6;
+  const glance = envelope(beat - 0.06, 1.53, 0.21);
+  let x = 0,
+    y = 0,
+    accent = 0;
+  if (p.id === "claude") {
+    // A perfectly innocent side-eye, then one corner gives her away.
+    x = -0.35 * glance;
+    y = 0.06 * glance;
+    accent = envelope(beat - 0.62, 1.57, 0.32);
+    p.head.rotation.z -= 0.052 * accent;
+  } else if (p.id === "grok") {
+    accent = max(glance, p.mood.x);
+    x = 0.21 * glance;
+    y = 0.07 * accent;
+    p.head.rotation.z += 0.06 * accent;
+  } else if (p.id === "gem") {
+    accent = max(glance, thought);
+    x = (0.21 - 0.43 * envelope(beat - 0.65, 0.88, 0.18)) * glance;
+    y = 0.13 * accent;
+    p.head.rotation.z += 0.07 * accent;
+  } else {
+    accent = max(glance, thought);
+    x = -0.09 * accent;
+    y = -0.135 * accent;
+    p.head.rotation.x += 0.047 * accent;
+  }
+  const ease = 1 - Math.exp(-dt * 14);
+  p.gaze.x = mix(p.gaze.x, talk && p.id !== "claude" ? 0 : x, ease);
+  p.gaze.y = mix(p.gaze.y, talk ? 0 : y, ease);
+  p.accent.value = mix(p.accent.value, accent, ease);
+}
 function animate(p, dt) {
   if (p.reaction && time - p.reaction.at > 2.75) p.reaction = null;
   if (!partOfDuet(p) && (!watching(p) || gagTime() > 6.05)) idleTricks(p);
@@ -3283,7 +3513,7 @@ function animate(p, dt) {
   setExpression(
     p,
     blinkAmount(p, cozy, age),
-    cozy ? pulse : 0,
+    cozy ? pulse * (p.id === "claude" ? ramp(1, 1.42, age) : 1) : 0,
     talk ? pulse * abs(sin(age * 13)) : 0,
   );
   magicPose(p, dt);
@@ -3312,9 +3542,18 @@ function animate(p, dt) {
         p.expression.y = max(p.expression.y, 0.33 * p.wideEyes.value);
       p.mood.y *= ramp(0.49, 0.81, age);
     }
+    // Ease a short glance back to centre as she begins speaking.
+    const look = ramp(0.63, 0.88, sin(t * 1.32)) * (1 - p.wideEyes.value);
+    const ease = 1 - Math.exp(-dt * 12);
+    p.gaze.x = mix(
+      p.gaze.x,
+      thought ? -0.12 : talk ? 0 : 0.11 * look * sin(t * 0.54),
+      ease,
+    );
+    p.gaze.y = mix(p.gaze.y, thought ? 0.09 : -0.04 * look, ease);
     p.head.rotation.x -= 0.048 * p.wideEyes.value;
     p.eyeLight.value = max(p.eyeLight.value, p.wideEyes.value);
-  }
+  } else faceAct(p, t, age, dt, thought, talk);
   if (p.mood.x > 0.01 && p.expression.x < 0.8 && p.lidBacking) {
     // Narrow the seam patch to the closed eye only.
     p.lidBacking.visible = p.mood.x > 0.8;

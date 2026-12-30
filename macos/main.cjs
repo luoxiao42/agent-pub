@@ -3,6 +3,9 @@ const {
   BrowserWindow,
   Menu,
   Tray,
+  clipboard,
+  globalShortcut,
+  screen,
   dialog,
   Notification,
   nativeImage,
@@ -23,6 +26,41 @@ let win,
 const win32 = process.platform === "win32";
 const pref = (k) => !win32 && systemPreferences.getUserDefault(k, "boolean");
 const set = (k, v) => systemPreferences.setUserDefault(k, "boolean", v);
+const accelerator = "Alt+Shift+C";
+let studyBounds;
+function pinStudy(w, on) {
+  if (!on) {
+    if (!studyBounds) return;
+    globalShortcut.unregister(accelerator);
+    const old = studyBounds;
+    studyBounds = null;
+    if (!w || w.isDestroyed()) return;
+    w.setAlwaysOnTop(false);
+    w.setMinimumSize(800, 580);
+    w.setBounds(old);
+    return;
+  }
+  if (studyBounds || !w) return;
+  studyBounds = w.getBounds();
+  const area = screen.getDisplayMatching(studyBounds).workArea;
+  w.setMinimumSize(320, 380);
+  w.setBounds({
+    x: area.x + area.width - 374,
+    y: area.y + 16,
+    width: 358,
+    height: Math.min(690, area.height - 32),
+  });
+  w.setAlwaysOnTop(true, "floating");
+  const ok = globalShortcut.register(accelerator, () => {
+    if (studyBounds && !w.isDestroyed() && w.isVisible())
+      void w.webContents
+        .executeJavaScript("window.study?.next()")
+        .catch(() => {});
+  });
+  void w.webContents
+    .executeJavaScript("window.study?.shortcut(" + ok + ")")
+    .catch(() => {});
+}
 function show() {
   if (!ready || quitting) return;
   if (win) {
@@ -56,7 +94,9 @@ function show() {
       w.hide();
     }
   });
+  w.webContents.on("did-start-loading", () => pinStudy(w, false));
   w.on("closed", () => {
+    pinStudy(null, false);
     win = null;
   });
   const wc = w.webContents;
@@ -254,6 +294,27 @@ function start() {
   });
   child.on("message", async (m) => {
     const server = child;
+    if (m?.kind === "study") return pinStudy(win, m.pin);
+    if (m?.kind === "bookCopy" && server) {
+      let ok = false;
+      try {
+        if (studyBounds && win?.isVisible()) {
+          if (m.image) {
+            const image = nativeImage.createFromBuffer(
+              Buffer.from(m.image, "base64"),
+            );
+            if (image.isEmpty()) throw Error();
+            clipboard.writeImage(image);
+          } else
+            clipboard.write(
+              m.html ? { text: m.text, html: m.html } : { text: m.text },
+            );
+          ok = true;
+        }
+      } catch {}
+      if (server.connected) server.send({ kind: "bookCopied", key: m.key, ok });
+      return;
+    }
     if (m?.kind !== "choose" || !win || !server) return;
     const reply = await dialog
       .showOpenDialog(win, {
@@ -306,9 +367,7 @@ else {
       Promise.race([
         timeout,
         wc
-          .executeJavaScript(
-            "typeof writing === 'undefined' || writing.flushAll()",
-          )
+          .executeJavaScript("window.study?.flush() ?? true")
           .catch(() => false),
       ]).then((saved) => {
         flushing = false;

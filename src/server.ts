@@ -1,3 +1,4 @@
+import { Study } from "./study.ts";
 import { closeProcesses } from "./chat-process.ts";
 import { closeChat } from "./gemini-stream.ts";
 import { apartment, resolveApartment } from "./apartment.ts";
@@ -61,6 +62,7 @@ const db = new DatabaseSync(join(dir, "rooms.sqlite"));
 db.exec(
   "PRAGMA locking_mode=EXCLUSIVE; CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,data TEXT); BEGIN EXCLUSIVE; COMMIT",
 );
+const study = new Study(db);
 const photos = new Photos(db);
 const put = db.prepare("INSERT OR REPLACE INTO rooms VALUES(?,?)");
 const rooms = new Map<string, Table>();
@@ -290,6 +292,7 @@ function changeHistory(
         continue;
       }
       remove.run(key);
+      db.prepare("DELETE FROM book_links WHERE room=?").run(key);
       usage.remove(key);
       photos.remove(key);
     }
@@ -380,6 +383,15 @@ function add(r: Room, launch = false, persisted = false) {
 }
 for (const row of db.prepare("SELECT data FROM rooms").all())
   add({ ...createRoom("新话题"), ...JSON.parse(String(row.data)) });
+for (const { r } of rooms.values()) {
+  if (r.manuscript?.text && !r.direct)
+    study.importDraft(
+      r.id,
+      r.manuscript.text,
+      r.manuscript.revision,
+      r.updated,
+    );
+}
 if (![...rooms.values()].some((t) => !t.r.direct && !t.r.work && !t.r.archived))
   add(fresh());
 const heartbeat = setInterval(() => {
@@ -392,6 +404,8 @@ const files = new Map([
   ["/brand.png", "image/png"],
   ["/fish.jpg", "image/jpeg"],
   ["/review.js", "text/javascript"],
+  ["/rich.js", "text/javascript"],
+  ["/study.js", "text/javascript"],
   ["/writing.js", "text/javascript"],
   ["/app.js", "text/javascript"],
   ["/style.css", "text/css"],
@@ -521,6 +535,16 @@ const handle: RequestListener = async (req, res) => {
         : "frame-ancestors 'none'"),
   );
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  if (path === "/study" || path.startsWith("/book-image/"))
+    return study.handle(
+      req,
+      res,
+      usage.track("study", limited),
+      available,
+      vision(),
+      geminiModels.edit,
+      !!(desktopKey && process.send),
+    );
   if (req.method === "GET" && /^\/photos\/[a-f0-9-]{36}$/.test(path)) {
     const bytes = photos.get(path.slice(8));
     if (!bytes) return res.writeHead(404).end();
@@ -754,6 +778,7 @@ const handle: RequestListener = async (req, res) => {
         throw Error("工作区 · 请检查文稿，最多 40,000 字符");
       if (revision !== (r.manuscript?.revision ?? 0))
         return res.writeHead(409).end("另一窗口已改稿，请先下载这份草稿再刷新");
+      study.importDraft(r.id, text, revision + 1, Date.now());
       r.manuscript = { text, revision: revision + 1 };
       if (!r.posts.length && r.title === "新话题" && text.trim())
         r.title =
@@ -844,6 +869,20 @@ const handle: RequestListener = async (req, res) => {
               : "改稿 · ") + spec.title.slice(0, 38),
         team,
       );
+      if (action === "work" && spec.mode === "edit" && work.book) {
+        const { id: bookId, rev } = work.book;
+        if (
+          typeof bookId !== "string" ||
+          !Number.isInteger(rev) ||
+          !db
+            .prepare(
+              "SELECT 1 FROM books WHERE id=? AND rev=? AND flag!='trash'",
+            )
+            .get(bookId, rev)
+        )
+          throw Error("书房原稿已变化，请重新打开全文审稿");
+        study.link(r.id, bookId, rev);
+      }
       r.work = spec;
       r.profiles = structuredClone(table.r.profiles);
       r.posts.push({ who: "你", text: spec.goal, time: Date.now() });

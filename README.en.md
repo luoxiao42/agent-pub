@@ -80,7 +80,7 @@ These are excerpts from fresh chats with custom avatars. We cropped the screensh
 
 ## Occasionally we get some work done
 
-**Want a second opinion?** Open **写文章** to write and autosave locally. Choose **发群里听意见** to send a copy to one reader or invite the group to respond once each. Check the recipient list and request count before sending. For everyday chat, **省量单答** uses one responder, less history and no web search.
+**Want a second opinion?** Open **书房** to write illustrated articles, search earlier drafts and keep versions independently of any chat. Select text for reader feedback or a suggested edit. **𝕏 排版** queues text and images for manual pasting without an X API key. Choose **更多 → 发群里听意见** to send a copy to one reader or invite the group to respond once each. Check the recipient list and request count before sending. For everyday chat, **省量单答** uses one responder, less history and no web search.
 
 **Editing a draft?** Pick a lead writer and let the others review. Try “Make the opening sound like something I'd say to a friend. Leave the last line alone.” Compare a passage or the full draft with the original, then export the version you like.
 

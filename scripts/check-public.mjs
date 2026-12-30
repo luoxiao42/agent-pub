@@ -105,6 +105,8 @@ const expected = new Set([
   "docs/windows.md",
   "web/review.js",
   "web/writing.js",
+  "web/study.js",
+  "web/rich.js",
   "web/app.js",
   "web/style.css",
 ]);
@@ -159,6 +161,14 @@ for (const entry of files) {
       createHash("sha256").update(bytes).digest("hex") !== apartment.get(path)
     )
       reject("unreviewed apartment asset", path);
+    continue;
+  }
+  if (path === "web/rich.js") {
+    if (
+      createHash("sha256").update(bytes).digest("hex") !==
+      "33218241a53be2cdd80fd5e7215739a83655a4b28ed5b4db04291f6d0636e156"
+    )
+      reject("review bundled editor", path);
     continue;
   }
   if (path === "web/brand.png") {

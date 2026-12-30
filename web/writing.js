@@ -1,191 +1,10 @@
-// One local draft per topic, separate from the engine's line-based revision history.
+// Sharing and local reminders. The study owns all manuscript editing.
 function initWriting() {
-  const panel = $("#writer"),
-    body = $("#articleText"),
-    disk = $("#writingStatus");
-  const files = new Map();
-  let opened;
-  function status(f) {
-    if (f !== opened) return;
-    disk.classList.toggle("warn", !!f.error);
-    disk.textContent =
-      f.text.length.toLocaleString() +
-      " 字符 · " +
-      (f.error ||
-        (f.pending
-          ? "保存中…"
-          : f.text !== f.saved
-            ? "待保存"
-            : f.revision
-              ? "已保存到本机"
-              : "仅本机 · 自动保存"));
-    for (const name of ["#shareArticle", "#reviewArticle", "#downloadArticle"])
-      $(name).disabled = !f.text.trim();
-  }
-  // Serialize saves per document. New input during a save is flushed afterwards.
-  async function flush(f) {
-    clearTimeout(f.timer);
-    if (f.pending) return f.pending;
-    if (f.text === f.saved && !f.error) return true;
-    f.error = "";
-    f.pending = (async () => {
-      try {
-        while (f.text !== f.saved) {
-          const text = f.text;
-          await act("manuscript", { id: f.id, revision: f.revision, text });
-          f.revision++;
-          f.saved = text;
-        }
-        return true;
-      } catch (e) {
-        f.error = "未保存 · " + e.message;
-        return false;
-      }
-    })();
-    status(f);
-    const ok = await f.pending;
-    f.pending = null;
-    status(f);
-    return ok;
-  }
-  function changed() {
-    const f = opened;
-    f.text = body.value;
-    clearTimeout(f.timer);
-    if (!f.composing) f.timer = setTimeout(() => flush(f), 650);
-    status(f);
-  }
-  body.oncompositionstart = () => {
-    opened.composing = true;
-    clearTimeout(opened.timer);
-  };
-  body.oncompositionend = () => {
-    if (opened) {
-      opened.composing = false;
-      changed();
-    }
-  };
-  body.oninput = changed;
-  body.onkeydown = (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-      e.preventDefault();
-      if (!e.isComposing) void flush(opened);
-    }
-  };
-  function dirty(key) {
-    const f = files.get(key);
-    return !!f && (f.text !== f.saved || !!f.pending);
-  }
-  window.addEventListener("beforeunload", (e) => {
-    if ([...files.keys()].some(dirty)) {
-      e.preventDefault();
-      e.returnValue = true;
-    }
-  });
-  function close() {
-    if (!opened) return;
-    const f = opened;
-    f.composing = false;
-    if (dirty(f.id)) void flush(f);
-    opened = null;
-    body.value = "";
-    panel.hidden = true;
-    $("#desk").hidden = !current()?.work;
-  }
   function sync(r) {
-    for (const [key, f] of files)
-      if (!rooms.some((x) => x.id === key)) {
-        clearTimeout(f.timer);
-        files.delete(key);
-      }
-    if (opened && (r.id !== opened.id || r.archived)) close();
-    $("#write").hidden = !!r.direct || r.archived;
-    $("#write").textContent = r.manuscript?.text ? "我的文稿" : "写文章";
     $("#notebook").hidden = !!r.direct;
     $("#budget option[value=light]").hidden = !!r.work;
-    if (opened && !dirty(r.id) && r.manuscript?.revision > opened.revision) {
-      opened.text = opened.saved = body.value = r.manuscript.text;
-      opened.revision = r.manuscript.revision;
-      status(opened);
-    }
     recall();
   }
-  function open(text) {
-    const r = current();
-    if (!r || r.archived || r.direct) return;
-    let f = files.get(id);
-    if (!f || (!dirty(id) && r.manuscript?.revision > f.revision)) {
-      const saved = r.manuscript?.text ?? "";
-      f = { id, revision: r.manuscript?.revision ?? 0, text: saved, saved };
-      files.set(id, f);
-    }
-    if (
-      text !== undefined &&
-      f.text &&
-      text !== f.text &&
-      !confirm("用这份内容替换本话题的个人文稿？原稿和合稿记录会保留。")
-    )
-      return;
-    closeApartment();
-    closePrivate();
-    document.body.classList.remove("open");
-    opened = f;
-    if (panel.hidden) {
-      $("#desk").classList.remove("writingSide", "wide");
-      $("#wideDesk").textContent = "展开";
-      $("#toggleWriter").textContent = "边聊边写";
-    }
-    $("#desk").hidden = panel.hidden = false;
-    body.value = text ?? f.text;
-    if (text !== undefined) changed();
-    status(f);
-    body.focus();
-    return true;
-  }
-  $("#write").onclick = () => {
-    const r = current();
-    if (!r) return;
-    if (
-      !r.manuscript?.text &&
-      !dirty(id) &&
-      r.work?.mode === "edit" &&
-      !$("#editDoc").hidden
-    )
-      $("#editDoc").click();
-    else open();
-  };
-  $("#toggleWriter").onclick = () => {
-    const side = $("#desk").classList.toggle("writingSide");
-    $("#toggleWriter").textContent = side ? "专心写" : "边聊边写";
-    body.focus();
-  };
-  $("#saveArticle").onclick = () => flush(opened);
-  $("#closeWriter").onclick = async () => {
-    const f = opened;
-    if ((await flush(f)) && f === opened) close();
-  };
-  $("#downloadArticle").onclick = () =>
-    downloadDocument("我的文稿.md", body.value, false);
-  $("#importArticle").onclick = () => $("#articleFile").click();
-  $("#articleFile").onchange = async (e) => {
-    const file = e.target.files[0];
-    e.target.value = "";
-    if (file) await load(file);
-  };
-  async function load(file) {
-    const key = id;
-    if (file.size > 160000) return alert("请使用不超过 40,000 字符的文本");
-    const text = await file.text();
-    if (key !== id) return;
-    if (text.length > 40000 || /[\u0000\ufffd]/.test(text))
-      return alert("请使用不超过 40,000 字符的 UTF-8 文本");
-    open(text);
-  }
-  $("#reviewArticle").onclick = () => {
-    if (body.value.length > 30000)
-      return alert("协作改稿最多 30,000 字符，可以直接发群讨论。");
-    openBrief("edit", { manuscript: body.value });
-  };
   const sheet = $("#shareSheet"),
     group = $("#articleGroup"),
     reader = $("#articleReader"),
@@ -213,16 +32,25 @@ function initWriting() {
         : team.map((a) => r.profiles[a].alias).join("、") +
           " 将各收到 " +
           attachment.length.toLocaleString() +
-          " 字符全文。共 " +
+          " 字符" +
+          shareScope +
+          "。共 " +
           team.length +
-          " 次请求，不联网搜索。全文快照留在该群，仅本轮附送。";
+          " 次请求，不联网搜索。" +
+          shareScope +
+          "快照留在该群，仅本轮附送。";
   }
   group.onchange = recipients;
   reader.onchange = price;
-  $("#shareArticle").onclick = async () => {
-    const f = opened;
-    if (!(await flush(f)) || f !== opened || !f.text.trim()) return;
-    attachment = f.text;
+  let onShared, shareScope;
+  function share(text, done, scope = "全文") {
+    shareScope = scope;
+    send.textContent = "发送" + scope;
+    onShared = done;
+    attachment = text;
+    const excerpt = $("#shareExcerpt");
+    excerpt.hidden = scope !== "选段";
+    excerpt.textContent = excerpt.hidden ? "" : text;
     destinations = rooms.filter(
       (r) =>
         !r.work &&
@@ -239,7 +67,7 @@ function initWriting() {
       "读完觉得哪儿最打动你，哪儿没说服你？说说具体理由，先不用改稿。";
     recipients();
     sheet.showModal();
-  };
+  }
   send.onclick = async () => {
     const target = destinations.find((r) => r.id === group.value),
       text = $("#articleQuestion").value.trim();
@@ -255,12 +83,8 @@ function initWriting() {
         text,
       });
       sheet.close();
+      onShared?.(target.id);
       if (id !== target.id) select(target.id);
-      else if (
-        !$("#desk").classList.contains("writingSide") ||
-        innerWidth < 980
-      )
-        close();
     } finally {
       send.disabled = false;
     }
@@ -392,26 +216,5 @@ function initWriting() {
     };
     sheet.showModal();
   }
-  async function flushAll() {
-    await Promise.all(
-      [...files.values()].filter((f) => dirty(f.id)).map(flush),
-    );
-    return ![...files.keys()].some(dirty);
-  }
-  // A side-by-side editor can be ahead of both autosave and the server snapshot.
-  function manuscript() {
-    if (opened?.id === id) return body.value;
-    return dirty(id) ? files.get(id).text : current()?.manuscript?.text;
-  }
-  return {
-    open,
-    close,
-    sync,
-    dirty,
-    load,
-    remember,
-    recall,
-    flushAll,
-    manuscript,
-  };
+  return { sync, remember, recall, share };
 }
