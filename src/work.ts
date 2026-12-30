@@ -385,7 +385,19 @@ export class Workshop {
         });
       });
       return await Promise.race([
-        this.table.run(who, prompt, undefined, signal, tokens, web),
+        this.table.run(
+          who,
+          prompt,
+          undefined,
+          signal,
+          tokens,
+          web,
+          undefined,
+          undefined,
+          who === "Gemini"
+            ? { geminiModel: this.table.geminiModel() }
+            : undefined,
+        ),
         aborted,
       ]);
     } finally {

@@ -297,7 +297,8 @@
     .bubble {
       opacity: 1;
       transform: translate(-50%, -100%);
-      max-width: 210px;
+      width: max-content;
+      max-width: min(210px, 54vw);
       white-space: normal;
       pointer-events: none;
     }
@@ -328,6 +329,18 @@
         display: none;
       }
     }
+    @media (max-width: 370px) {
+      nav button {
+        width: 27px;
+        padding: 0;
+      }
+      header {
+        padding-right: 8px;
+      }
+      #logo {
+        display: none;
+      }
+    }
     @media (max-width: 360px) {
       #dock button,
       #people button {
@@ -352,6 +365,11 @@
         animation: none;
       }
     }
+    #show:not(.on) + #nextPlay,
+    nav:has(#show.on) #reset,
+    nav:has(#show.on) ~ footer {
+      display: none;
+    }
     [hidden] {
       display: none !important;
     }
@@ -370,6 +388,21 @@
       </div>
     </header>
     <nav class="glass">
+      <button
+        id="show"
+        title="随机小剧场（再点退出）"
+        aria-label="播放或退出随机小剧场"
+        aria-pressed="false"
+      >
+        <svg viewBox="0 0 24 24">
+          <path
+            d="M3 9h18v11H3zM3 9 2 5l18-3 1 4-18 3M7 4l3 3m3-4 3 3M10 12l4 2.5-4 2.5z"
+          />
+        </svg>
+      </button>
+      <button id="nextPlay" title="下一幕" aria-label="下一幕">
+        <svg viewBox="0 0 24 24"><path d="M6 5v14l10-7zM19 5v14" /></svg>
+      </button>
       <button id="light" title="切换晴天和晚霞" aria-label="切换晴天和晚霞">
         <svg viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="4" />

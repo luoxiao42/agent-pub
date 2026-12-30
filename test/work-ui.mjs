@@ -21,6 +21,7 @@ const args=process.argv.slice(2);
 if(args.includes("--version")){console.log("mock");process.exit()}
 const codex=args.includes("exec");
 if(codex&&args.includes("--effort"))process.exit(9);
+if(!codex&&args[args.indexOf("--model")+1]!=="grok-4.6")process.exit(12);
 if(!codex&&args[args.indexOf("--reasoning-effort")+1]!=="low")process.exit(9);
 const p=require("node:fs").readFileSync(codex?0:args.at(-1),"utf8");
 if(args.some(a=>a.includes("当前阶段"))||(!codex&&!args.includes("--prompt-file")))process.exit(8);

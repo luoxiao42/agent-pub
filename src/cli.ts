@@ -1,4 +1,6 @@
-import { readImage, warmImage } from "./acp.ts";
+import { processChat, liveId } from "./chat-process.ts";
+import { streamChat } from "./gemini-stream.ts";
+import { grokModel, readImage, warmImage } from "./acp.ts";
 import { tokens, turnUsage, type TokenUsage } from "./usage.ts";
 import { evidence } from "./research.ts";
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -127,6 +129,12 @@ function grokInput(cwd: string, prompt: string) {
 // existing flags without replaying a failed, potentially billable turn.
 const supported = new Map<string, Promise<string[]>>();
 export function leanFlags(who: string, help: string) {
+  if (
+    who === "Gemini" &&
+    help.includes("--input-format") &&
+    help.includes("stream-json")
+  )
+    return ["stream-json"];
   const flags =
     who === "Codex"
       ? ["--no-subagents", "--no-read-memories"]
@@ -136,7 +144,8 @@ export function leanFlags(who: string, help: string) {
   return flags.filter((flag) => help.split(/\s+/).includes(flag));
 }
 function discover(who: string) {
-  if (who !== "Codex" && who !== "Grok") return Promise.resolve([]);
+  if (who !== "Codex" && who !== "Grok" && who !== "Gemini")
+    return Promise.resolve([]);
   let pending = supported.get(who);
   if (!pending) {
     pending = new Promise<string[]>((resolve) => {
@@ -202,8 +211,10 @@ export function decodeCodex(data: string, web = false) {
       : {}),
   };
 }
+export const chatModel = process.env.GEMINI_MODEL || "gemini-helium-low";
+export const taskModel = process.env.GEMINI_MODEL || "gemini-4-neon-low";
 // Parse only public result fields; never forward tool inputs or diagnostics.
-export function decodeGemini(out: string, web: boolean) {
+export function decodeGemini(out: string, web: boolean, requested = chatModel) {
   let searched = 0,
     data;
   for (const line of out.trim().split("\n")) {
@@ -222,7 +233,7 @@ export function decodeGemini(out: string, web: boolean) {
   return {
     id: data.conversation_id,
     text: data.response,
-    model: data.model ?? process.env.GEMINI_MODEL ?? "gemini-4-neon-low",
+    model: data.model || requested,
     usage: tokens(
       data.usage ?? data.usageMetadata ?? data.usage_metadata ?? data,
     ),
@@ -351,17 +362,53 @@ export const run: Runner = async (
   frame,
 ) => {
   const extra =
-    !image && workTokens === undefined && (who !== "Codex" || !session)
+    !image &&
+    (who === "Grok" ||
+      (who === "Gemini" &&
+        frame?.reusable &&
+        !web &&
+        workTokens === undefined) ||
+      (who === "Codex" && !session && workTokens === undefined))
       ? await discover(who)
       : [];
   signal.throwIfAborted();
+  const cwd = join(
+    process.env.AGENT_PUB_HOME || join(homedir(), ".agent-pub"),
+    "work",
+    who,
+  );
+  if (
+    (who === "Grok" || who === "Codex") &&
+    frame?.reusable &&
+    frame.room &&
+    !image &&
+    !web &&
+    workTokens === undefined &&
+    (session
+      ? liveId(session)
+      : extra.includes(who === "Grok" ? "--no-memory" : "--no-read-memories"))
+  ) {
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    const reply = await processChat(
+      { who, room: frame.room, cwd, bin: bins[who], env: cliEnv(who) },
+      session,
+      prompt,
+      signal,
+      progress,
+    );
+    if (reply) return reply;
+  }
+  if (session && liveId(session)) throw Error("聊天会话不匹配");
   return new Promise<Awaited<ReturnType<Runner>>>((resolve, reject) => {
     const codex = who === "Codex",
       id = session || randomUUID();
     const gemini = who === "Gemini";
+    const requested =
+      frame?.geminiModel || (workTokens === undefined ? chatModel : taskModel);
     if (image && (gemini || who === "Grok")) {
       resolve(
         readImage({
+          geminiModel: gemini ? requested : undefined,
           bin: bins[who],
           env: cliEnv(who),
           gemini,
@@ -379,9 +426,11 @@ export const run: Runner = async (
       ? [
           "--sandbox",
           "--disable-slash-commands",
-          ...chatEffort,
+          ...(workTokens === undefined && requested.endsWith("-low")
+            ? chatEffort
+            : []),
           "--model",
-          process.env.GEMINI_MODEL || "gemini-4-neon-low",
+          requested,
           "--input-format",
           "stream-json",
           "--output-format",
@@ -415,6 +464,13 @@ export const run: Runner = async (
             'approval_policy="never"',
             "-c",
             "features.shell_tool=false",
+            // Pub supplies its own conversation and tools.
+            "-c",
+            "features.apps=false",
+            "-c",
+            "features.plugins=false",
+            "-c",
+            "features.skip_host_skill_discovery=true",
             ...(session ? ["resume"] : []),
             "--skip-git-repo-check",
             "--json",
@@ -424,6 +480,8 @@ export const run: Runner = async (
         : [
             "--output-format",
             web ? "streaming-json" : "plain",
+            "--model",
+            grokModel,
             "--reasoning-effort",
             "low",
             "--tools",
@@ -432,7 +490,11 @@ export const run: Runner = async (
             ...extra,
             ...(web
               ? ["--disallowed-tools", "search_tool,use_tool"]
-              : ["--disable-web-search"]),
+              : [
+                  "--disable-web-search",
+                  "--disallowed-tools",
+                  "search_tool,use_tool",
+                ]),
             "--permission-mode",
             "plan",
             "--max-turns",
@@ -443,12 +505,27 @@ export const run: Runner = async (
             "/dev/stdin",
           ];
     // Grok scopes session lookup by working directory. Never run inside the user's project.
-    const cwd = join(
-      process.env.AGENT_PUB_HOME || join(homedir(), ".agent-pub"),
-      "work",
-      who,
-    );
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    const input = gemini
+      ? JSON.stringify({ event: "user", message: { content: prompt } }) + "\n"
+      : prompt;
+    if (gemini && extra.includes("stream-json")) {
+      resolve(
+        streamChat(
+          bins.Gemini,
+          args,
+          cwd,
+          cliEnv(who),
+          requested,
+          session,
+          input,
+          signal,
+          (row) => decodeGemini(row, false, requested),
+          progress,
+        ),
+      );
+      return;
+    }
     const started = Date.now();
     const photo =
       image && codex ? join(cwd, ".photo-" + randomUUID() + ".jpg") : undefined;
@@ -512,14 +589,7 @@ export const run: Runner = async (
     }, seconds * 1000);
     signal.addEventListener("abort", stop, { once: true });
     child.stdin?.on("error", () => {});
-    child.stdin?.end(
-      promptFile
-        ? undefined
-        : gemini
-          ? JSON.stringify({ event: "user", message: { content: prompt } }) +
-            "\n"
-          : prompt,
-    );
+    child.stdin?.end(promptFile ? undefined : input);
     child.on("error", () => {
       failure = "无法启动，请检查 CLI 路径";
     });
@@ -597,7 +667,7 @@ export const run: Runner = async (
       }
       if (failure) return reject(Error(who + " · " + failure));
       try {
-        if (gemini) return resolve(decodeGemini(out, web));
+        if (gemini) return resolve(decodeGemini(out, web, requested));
         if (codex) {
           const reply = decodeCodex(out, web);
           const counter = reply.usage;

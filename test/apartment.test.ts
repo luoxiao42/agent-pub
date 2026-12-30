@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
   mkdirSync,
@@ -10,7 +12,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { apartmentAssets, validateModel, residents } from "../src/apartment.ts";
+import {
+  apartmentAssets,
+  resolveApartment,
+  validateModel,
+  residents,
+  engineDigest,
+} from "../src/apartment.ts";
 
 // Minimal structural fixture, not a character or real texture.
 function fixture(edit?: (g: Record<string, unknown>) => void) {
@@ -71,19 +79,28 @@ test("only bounded local GLBs with applied transforms and embedded textures pass
   ])
     assert.throws(() => validateModel(bad));
 });
-test("the apartment stays hidden for incomplete, linked or oversized assets", (t) => {
+test("bundled apartment works offline and incomplete or unsafe local packs are ignored", (t) => {
   const base = mkdtempSync(join(tmpdir(), "pub-assets-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const dir = join(base, "apartment-five");
+  const builtIn = resolveApartment(base);
+  assert.ok(builtIn);
+  assert.equal(builtIn.models.length, 5);
+  builtIn.models.forEach((file) => validateModel(readFileSync(file)));
+  assert.equal(
+    createHash("sha256").update(readFileSync(builtIn.engine)).digest("hex"),
+    engineDigest,
+  );
   mkdirSync(dir);
   writeFileSync(join(dir, "three.js"), Buffer.alloc(55));
   assert.equal(apartmentAssets(base), undefined);
   for (const name of residents)
     writeFileSync(join(dir, name + ".glb"), fixture());
-  assert.equal(apartmentAssets(base)?.models.length, 5);
+  assert.equal(resolveApartment(base)?.engine, join(dir, "three.js"));
   const selected = join(dir, "fish.glb");
   writeFileSync(selected, Buffer.alloc(8 * 1024 * 1024 + 1));
   assert.equal(apartmentAssets(base), undefined);
+  assert.deepEqual(resolveApartment(base), builtIn);
   if (process.platform !== "win32") {
     unlinkSync(selected);
     symlinkSync(join(dir, "gpt.glb"), selected);

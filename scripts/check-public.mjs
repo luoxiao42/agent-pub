@@ -43,7 +43,37 @@ const screenshots = new Map([
     "61ae7ae330577998fe33e215b05270c61dec88fe4dd2752742c7ce65066c27a7",
   ],
 ]);
+// Only these reviewed offline models and the license-bearing engine are allowed.
+const apartment = new Map([
+  [
+    "apartment-five/claude.glb",
+    "2d088e003ff133c50454adc72c58e946b68a4eb0e5903aeed03e075362032947",
+  ],
+  [
+    "apartment-five/fish.glb",
+    "ad2fe21930fcd11930ca27603ae7bcf235fb7b97605fcd009c8089e9d5987732",
+  ],
+  [
+    "apartment-five/gem.glb",
+    "69872676c75486844cb20fee18e87279db7e74b834347d4b67a05c6d53cd8bb5",
+  ],
+  [
+    "apartment-five/gpt.glb",
+    "7b9b1905a6242a14ce16210b04d2cadfcadde483164a9f9cc21ed7e2ca8750d1",
+  ],
+  [
+    "apartment-five/grok.glb",
+    "e2f4bfdec0805a4652bf0251b3aac39ac669ef9b5ccd70baa1494807d3af9a04",
+  ],
+  [
+    "apartment-five/three.js",
+    "c144cbe9cc08230075a76a837547c0517189d57ab6c4d867cbc14f5617d7ac9d",
+  ],
+]);
 const expected = new Set([
+  ".gitattributes",
+  ...apartment.keys(),
+  "apartment-five/NOTICE.md",
   ".github/workflows/check.yml",
   ".gitignore",
   "README.md",
@@ -116,11 +146,21 @@ for (const entry of files) {
     reject("unexpected mode or merge state", path);
     continue;
   }
-  if (Number(git("cat-file", "-s", hash)) > 512 * 1024) {
+  if (
+    Number(git("cat-file", "-s", hash)) >
+    (apartment.has(path) ? 4 * 1024 * 1024 : 512 * 1024)
+  ) {
     reject("oversized file", path);
     continue;
   }
   const bytes = git("cat-file", "blob", hash);
+  if (apartment.has(path)) {
+    if (
+      createHash("sha256").update(bytes).digest("hex") !== apartment.get(path)
+    )
+      reject("unreviewed apartment asset", path);
+    continue;
+  }
   if (path === "web/brand.png") {
     if (
       createHash("sha256").update(bytes).digest("hex") !==

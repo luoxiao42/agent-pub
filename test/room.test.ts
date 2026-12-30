@@ -157,3 +157,33 @@ test("linked private context respects history reset, membership, text limits and
   group.since = 15;
   assert.doesNotMatch(read(), /a{30}/);
 });
+
+test("Gemini switches models without resuming a different model's session", async () => {
+  let chat = "gemini-helium-low";
+  const calls: unknown[] = [];
+  const t = setup(async (...args) => {
+    calls.push([args[2], args[8]?.geminiModel]);
+    return { text: "好", id: "chat-" + calls.length };
+  });
+  t.r.members.push("Gemini");
+  t.selectGemini = (kind) => (kind === "chat" ? chat : kind);
+  for (const text of ["首条", "接着聊", "换模型"]) {
+    if (text === "换模型") chat = "gemini-4-neon-high";
+    t.send("@Gemini " + text, 1);
+    await tick();
+  }
+  assert.deepEqual(calls, [
+    [undefined, "gemini-helium-low"],
+    ["chat-1", "gemini-helium-low"],
+    [undefined, "gemini-4-neon-high"],
+  ]);
+  t.r.group = true;
+  t.r.posts.push({
+    who: "你",
+    text: "读稿",
+    article: "正文",
+    time: Date.now(),
+  });
+  assert.equal(t.geminiModel(), "edit");
+  assert.equal(t.geminiModel(true), "photo");
+});

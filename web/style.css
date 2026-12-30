@@ -2024,6 +2024,33 @@ h2 img {
   place-items: center;
   color: #655e55;
 }
+#geminiPanel {
+  width: min(440px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+#geminiRows label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 0;
+  font-size: 14px;
+  border-top: 1px solid #eae6dc;
+}
+#geminiRows select {
+  width: 51%;
+  margin: 0;
+  background: #f6f4ee;
+}
+#geminiPanel .deskLine {
+  margin-top: 12px;
+}
+#saveGemini {
+  background: #30362d;
+  color: white;
+  flex-shrink: 0;
+}
 #preferencesPanel {
   width: min(370px, 94vw);
 }

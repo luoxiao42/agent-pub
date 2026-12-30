@@ -471,11 +471,26 @@
         ><span>按需联网</span><input type="checkbox" id="chatWeb"
       /></label>
       <div id="preferenceLinks">
+        <button id="chooseGemini">
+          Gemini 模型<small>按用途设置 ›</small>
+        </button>
         <button id="privateTools">私聊工具权限<small></small></button>
         <button id="notebook">本地备忘<small>按关键词提醒 ›</small></button>
         <button id="settings">成员与人设<small>当前对话 ›</small></button>
         <button data-open="api">API 成员管理<small>添加或移除 ›</small></button>
         <button data-open="usage">Token 用量<small>查看统计 ›</small></button>
+      </div>
+    </dialog>
+    <dialog id="geminiPanel" aria-labelledby="geminiHeading">
+      <div class="top">
+        <h3 id="geminiHeading">Gemini 模型</h3>
+        <button class="close">取消</button>
+      </div>
+      <p>按用途选择模型和推理强度。保存后从下一次调用生效，适用于所有话题。</p>
+      <div id="geminiRows"></div>
+      <div class="deskLine">
+        <small>任务内追问沿用该任务的设置</small
+        ><button id="saveGemini">保存设置</button>
       </div>
     </dialog>
     <dialog id="avatarEditor" aria-labelledby="avatarTitle">
@@ -732,8 +747,8 @@
             >每日请求数<input
               type="number"
               name="daily"
-              value="30"
-              min="1"
+              value="0"
+              min="0"
               max="1000"
               required
           /></label>

@@ -15,15 +15,20 @@ test("warm transport separates picture sessions and filters stale chunks", async
   writeFileSync(
     bin,
     `#!/usr/bin/env node
- let n=0,closed=0;
+ let n=0,closed=0,configured=0;
  console.log("starting...");
  const send=x=>console.log(JSON.stringify(x));
  require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
  const {id,method,params}=JSON.parse(line);
  if(method==="initialize")send({id,result:{agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{close:{}}}}});
- if(method==="session/new"&&closed===n)send({id,result:{sessionId:String(++n)}});
+ if(method==="session/new"&&closed===n)send({id,result:{sessionId:String(++n),models:{currentModelId:"grok-4.7"},configOptions:[{id:"model",currentValue:"grok-4.7",options:[{value:"grok-4.6"}]}]}});
+ if(method==="session/set_config_option" && params.configId==="model" && params.value==="grok-4.6"){
+ configured++;
+ send({id,result:{configOptions:[{id:"model",currentValue:params.value}]}});
+ }
  if(method==="session/close"){closed++;send({id,result:{}})}
  if(method==="session/prompt"){
+ if(configured!==n)process.exit(3);
  if(params.prompt[0].text==="limit")return send({id,error:{message:"429 secret"}});
  for(const sessionId of ["old",params.sessionId])send({method:"session/update",params:{sessionId,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:process.pid+"-"+sessionId}}}});
  send({id,result:{stopReason:"end_turn"}});

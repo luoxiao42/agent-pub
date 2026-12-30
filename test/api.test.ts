@@ -112,6 +112,8 @@ test("environment DeepSeek daily cap can be changed persistently without writing
     rmSync(dir, { recursive: true, force: true });
   });
   const api = new Providers(dir, db);
+  assert.equal(api.publicInfo().DeepSeek.daily, 0);
+  api.setDaily("DeepSeek", 30);
   db.exec(
     "INSERT INTO daily_api VALUES(date('now','localtime'),'DeepSeek',30,120)",
   );

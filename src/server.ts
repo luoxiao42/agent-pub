@@ -1,4 +1,6 @@
-import { apartment, apartmentAssets } from "./apartment.ts";
+import { closeProcesses } from "./chat-process.ts";
+import { closeChat } from "./gemini-stream.ts";
+import { apartment, resolveApartment } from "./apartment.ts";
 import { Toolbox } from "./tools.ts";
 import { randomUUID } from "node:crypto";
 import { closeImages } from "./acp.ts";
@@ -39,7 +41,7 @@ import {
 import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { run, version, warmPicture } from "./cli.ts";
+import { chatModel, taskModel, run, version, warmPicture } from "./cli.ts";
 import { spawnSync } from "node:child_process";
 import { createRoom, Table, type Room } from "./room.ts";
 
@@ -62,7 +64,7 @@ db.exec(
 const photos = new Photos(db);
 const put = db.prepare("INSERT OR REPLACE INTO rooms VALUES(?,?)");
 const rooms = new Map<string, Table>();
-const hasApartment = !!apartmentAssets(home);
+const hasApartment = !!resolveApartment(home);
 const desktopKey = process.env.AGENT_PUB_WINDOW_KEY;
 delete process.env.AGENT_PUB_WINDOW_KEY;
 const local = !!(desktopKey && process.send && process.platform === "darwin");
@@ -136,20 +138,39 @@ const portraits = existsSync(join(dir, "portraits.png"));
 db.exec(
   "CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY,data TEXT)",
 );
+const modelDefaults = {
+  chat: chatModel,
+  photo: chatModel,
+  edit: taskModel,
+  round: taskModel,
+  solutions: taskModel,
+  blind: taskModel,
+  tools: taskModel,
+};
+const modelOptions = ["gemini-helium", "gemini-4-neon"].flatMap((base) =>
+  ["low", "medium", "high", "xhigh"].map((level) => base + "-" + level),
+);
+if (!modelOptions.includes(chatModel)) modelOptions.push(chatModel);
+const modelRow = db.prepare("SELECT data FROM preferences WHERE id=3").get();
+let geminiModels: typeof modelDefaults = {
+  ...modelDefaults,
+  ...(modelRow ? JSON.parse(String(modelRow.data)) : {}),
+};
 type Memo = { key: string; text: string };
 const memoRow = db.prepare("SELECT data FROM preferences WHERE id=2").get();
 let notebook: { revision: number; notes: Memo[] } = memoRow
   ? JSON.parse(String(memoRow.data))
   : { revision: 0, notes: [] };
 const fresh = (source?: Room) => {
-  const room = createRoom(
-    "新话题",
+  // A workshop can have a reduced roster. Keep the built-in DeepSeek
+  // connection in new topics, without inviting unrelated saved providers.
+  const members =
     source && !source.direct
       ? source.members.filter((a) => available.includes(a))
-      : available.filter(
-          (a) => !providers.items.has(a) || a === providers.envName,
-        ),
-  );
+      : available.filter((a) => !providers.items.has(a));
+  const fish = providers.envName;
+  if (fish && !members.includes(fish)) members.push(fish);
+  const room = createRoom("新话题", members);
   room.free = true;
   const saved = db.prepare("SELECT data FROM preferences WHERE id=1").get();
   if (saved) room.profiles = restoreProfiles(JSON.parse(String(saved.data)));
@@ -173,6 +194,8 @@ function snapshot() {
         }),
       ),
       hasApartment,
+      geminiModels,
+      modelOptions,
       notebook,
       canSearch: !!process.env.AGENT_PUB_SEARCH_URL,
       versions,
@@ -341,6 +364,8 @@ function add(r: Room, launch = false, persisted = false) {
     )
       return source;
   };
+  t.selectGemini = (kind) =>
+    geminiModels[kind === "chat" && box?.enabled ? "tools" : kind];
   t.channel = channel;
   t.photoData = (key) => photos.get(key);
   t.context = (a) => providers.items.get(a)?.context || 18000;
@@ -390,7 +415,21 @@ async function manage(
       if (raw.length > 12000) throw Error();
     }
     const data = JSON.parse(raw);
-    if (data.action === "limit") providers.setDaily(data.name, data.daily);
+    if (data.action === "geminiModels") {
+      const next = { ...geminiModels };
+      for (const key of Object.keys(
+        modelDefaults,
+      ) as (keyof typeof modelDefaults)[]) {
+        const value = data.models?.[key];
+        if (!modelOptions.includes(value)) throw Error();
+        next[key] = value;
+      }
+      db.prepare("INSERT OR REPLACE INTO preferences VALUES(3,?)").run(
+        JSON.stringify(next),
+      );
+      geminiModels = next;
+    } else if (data.action === "limit")
+      providers.setDaily(data.name, data.daily);
     else if (data.action === "remove") {
       const name = data.name;
       if (!providers.items.has(name) || name === providers.envName)
@@ -947,6 +986,8 @@ function shutdown() {
   if (closing) return;
   closing = true;
   closeImages();
+  closeChat();
+  closeProcesses();
   if (desktop) process.stdin.destroy();
   for (const t of rooms.values())
     if (t.r.work?.status === "running") jobs.get(t.r.id)!.pause();

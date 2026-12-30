@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { tokens } from "./usage.ts";
 
+export const grokModel = "grok-4.6";
+
 type Config = { bin: string; gemini: boolean; env: NodeJS.ProcessEnv };
 type Options = Config & {
+  geminiModel?: string;
   signal: AbortSignal;
   image: Buffer;
   prompt: string;
@@ -204,7 +207,7 @@ class PictureClient {
     if (!r.sessionId) throw Error("图片会话不可用");
     return r;
   }
-  async run({ signal, image, prompt, progress, gemini }: Options) {
+  async run({ signal, image, prompt, progress, gemini, geminiModel }: Options) {
     if (this.busy) throw Error("图片通道正在使用");
     this.busy = true;
     clearTimeout(this.idle);
@@ -235,10 +238,16 @@ class PictureClient {
           value,
         });
         controls = r.configOptions ?? controls;
+        if (
+          !gemini &&
+          required &&
+          controls.find((o) => o.id === configId)?.currentValue !== value
+        )
+          throw Error("Grok 图片会话未切换到指定模型");
       };
       const desired = gemini
-        ? process.env.GEMINI_MODEL
-        : process.env.GROK_IMAGE_MODEL;
+        ? geminiModel || process.env.GEMINI_MODEL
+        : process.env.GROK_IMAGE_MODEL || grokModel;
       const level = gemini
         ? desired?.match(/-(low|medium|high|xhigh)$/)?.[1]
         : undefined;

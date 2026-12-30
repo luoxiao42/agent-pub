@@ -128,7 +128,7 @@ export class Providers {
           model: "deepseek-flash",
           key: process.env.DEEPSEEK_API_KEY.trim(),
           role: "大肥鱼",
-          daily: Number(limit?.daily ?? 30),
+          daily: Number(limit?.daily ?? 0),
           context: 6000,
         }),
       );

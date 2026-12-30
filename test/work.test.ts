@@ -318,3 +318,19 @@ test("a second merge with no changes keeps one version and records each response
     w.results.every((x) => x.elapsedMs !== undefined && x.elapsedMs >= 0),
   );
 });
+
+test("Gemini workshop requests and follow-ups share the selected task model", async () => {
+  const calls: unknown[] = [];
+  const { t, w, j } = setup(async (...args) => {
+    calls.push(args[8]?.geminiModel);
+    return result("ok");
+  });
+  t.selectGemini = (kind) => kind;
+  for (const kind of ["round", "solutions", "edit", "blind"] as const) {
+    w.mode = kind === "solutions" ? "round" : kind;
+    w.solutions = kind === "solutions";
+    await j.run("Gemini", "test", new AbortController(), 2048, false);
+    assert.equal(t.geminiModel(), kind);
+  }
+  assert.deepEqual(calls, ["round", "solutions", "edit", "blind"]);
+});

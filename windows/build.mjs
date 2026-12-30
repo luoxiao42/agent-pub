@@ -105,7 +105,9 @@ try {
   rmSync(join(res, "default_app.asar"));
   mkdirSync(app);
   const blob = (path) =>
-    execFileSync("git", ["show", "HEAD:" + path], { maxBuffer: 1024 * 1024 });
+    execFileSync("git", ["show", "HEAD:" + path], {
+      maxBuffer: 4 * 1024 * 1024,
+    });
   writeFileSync(join(app, "main.cjs"), blob("macos/main.cjs"));
   writeFileSync(join(app, "tray.png"), blob("web/brand.png"));
   writeFileSync(join(res, "LICENSE.txt"), blob("LICENSE"));
@@ -125,6 +127,7 @@ try {
     "--name-only",
     "HEAD",
     "--",
+    "apartment-five",
     "web",
     "src",
     "package.json",
@@ -133,7 +136,7 @@ try {
     .split("\n");
   for (const f of files) {
     assert(
-      /^(src\/[a-z-]+\.ts|web\/[a-z-]+\.(js|css|html|png|jpg)|package\.json)$/.test(
+      /^(apartment-five\/(?:three\.js|NOTICE\.md|(?:claude|fish|gem|gpt|grok)\.glb)|src\/[a-z-]+\.ts|web\/[a-z-]+\.(js|css|html|png|jpg)|package\.json)$/.test(
         f,
       ),
     );
@@ -147,6 +150,8 @@ try {
     "Agent Pub_wer.dll",
     "resources/app/main.cjs",
     "resources/server/web/index.html",
+    "resources/server/apartment-five/three.js",
+    "resources/server/apartment-five/fish.glb",
     "resources/server/src/server.ts",
   ])
     assert(lstatSync(join(stage, f)).isFile());

@@ -15,7 +15,13 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 
-async function mockChatServer(t, windowKey = "", missing = [], apartmentDir) {
+async function mockChatServer(
+  t,
+  windowKey = "",
+  missing = [],
+  apartmentDir,
+  deepSeekKey = "",
+) {
   const dir = mkdtempSync(join(tmpdir(), "pub-test-"));
   if (apartmentDir) {
     mkdirSync(join(dir, "apartment-five"));
@@ -37,13 +43,14 @@ async function mockChatServer(t, windowKey = "", missing = [], apartmentDir) {
  if(process.env.SHOULD_BE_PRIVATE||process.env.PUB_TLS_KEY||process.env.AGENT_PUB_SEARCH_URL)process.exit(2);
  if(args.includes('--version')){console.log('mock');process.exit()}
  if(args[0]==="usage"){console.log(JSON.stringify({sessionId:args[1],turns:[{totalTokens:900},{endedAt:new Date().toISOString(),inputTokens:12,outputTokens:6,totalTokens:18,primaryModelId:"mock-grok"}]}));process.exit()}
+ if(args.includes("--prompt-file")&&args[args.indexOf("--model")+1]!=="grok-4.6")process.exit(12);
  if(args.includes("acp")||args.includes("stdio")){
  const lines=require("node:readline").createInterface({input:process.stdin});
  const send=msg=>console.log(JSON.stringify({jsonrpc:"2.0",...msg}));
  lines.on("line",line=>{
  const {id,method,params}=JSON.parse(line);
  if(method==="initialize")send({id,result:{agentCapabilities:{promptCapabilities:{image:true}}}});
- else if(method==="session/new")send({id,result:{sessionId:"isolated"}});
+ else if(method==="session/new")send({id,result:{sessionId:"isolated",configOptions:[{id:"thought_level",currentValue:"low"}],models:{currentModelId:args.includes("stdio")?"grok-4.6":"gemini-helium-low"}}});
  else if(method==="session/prompt"){
  const block=params.prompt[1];
  if(block.type!=="image"||!block.data.startsWith("/9j/")||block.mimeType!=="image/jpeg")process.exit(11);
@@ -58,7 +65,7 @@ async function mockChatServer(t, windowKey = "", missing = [], apartmentDir) {
  const body=require("node:fs").readFileSync(args.includes("--prompt-file")?args.at(-1):0,"utf8")
  require("node:fs").appendFileSync(__dirname+"/requests",JSON.stringify(body)+"\\n")
  if(!body.includes("群主")||args.some(arg=>arg.includes("群主")))process.exit(3)
- if(args.includes('--model')){
+ if(args.includes('--input-format')){
  if(!args.includes('--input-format')||JSON.parse(body).event!=="user") process.exit(4)
  console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',conversation_id:'mock-gemini',response:'star reply'}}))}
  else if(args.includes('exec')){
@@ -80,7 +87,7 @@ async function mockChatServer(t, windowKey = "", missing = [], apartmentDir) {
     env: {
       ...process.env,
       AGENT_PUB_WINDOW_KEY: windowKey,
-      DEEPSEEK_API_KEY: "",
+      DEEPSEEK_API_KEY: deepSeekKey,
       SHOULD_BE_PRIVATE: "private-test-value",
       AGENT_PUB_SEARCH_URL: "",
       PORT: port,
@@ -120,8 +127,7 @@ test(
     const page = await browser.newPage();
     await page.goto(url);
     const setup = page.locator(".welcomeSetup");
-    assert.equal((await page.request.get(url + "/apartment")).status(), 404);
-    await page.locator("#apartmentButton").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#apartmentDock iframe").count(), 0);
     await setup.waitFor();
     assert.equal(await setup.locator('input[value="Codex"]').isChecked(), true);
     assert.equal(await setup.locator('input[value="Grok"]').isChecked(), true);
@@ -161,6 +167,50 @@ test(
   },
 );
 
+test(
+  "new topics restore environment DeepSeek once without changing the source",
+  { timeout: 20000 },
+  async (t) => {
+    const { url } = await mockChatServer(t, "", [], undefined, "mock-key");
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    await page.waitForFunction(() => current()?.members.includes("DeepSeek"));
+    assert.equal(await page.evaluate(() => snapshot.api.DeepSeek.daily), 0);
+    await page.evaluate(() =>
+      act("configure", {
+        members: ["Grok"],
+        profiles: current().profiles,
+        memory: "only here",
+        asDefault: false,
+      }),
+    );
+    await page.waitForFunction(() => current().members.length === 1);
+    const source = await page.evaluate(() => current().id);
+    for (let i = 0; i < 2; i++) {
+      const previous = await page.evaluate(() => current().id);
+      await page.click("#new");
+      await page.waitForFunction((old) => current().id !== old, previous);
+      assert.deepEqual(await page.evaluate(() => current().members), [
+        "Grok",
+        "DeepSeek",
+      ]);
+      assert.equal(await page.evaluate(() => current().memory), "");
+    }
+    assert.deepEqual(
+      await page.evaluate(
+        (id) => rooms.find((r) => r.id === id).members,
+        source,
+      ),
+      ["Grok"],
+    );
+    await page.click("#api");
+    assert.equal(await page.locator("#apiForm [name=daily]").inputValue(), "0");
+  },
+);
 test(
   "new topics inherit selected API members without adding unselected or removed providers",
   { timeout: 20000 },
@@ -1039,6 +1089,35 @@ test("settings exposes member management, role presets and per-chat tools", asyn
   await page.waitForSelector("#ideas");
   await page.click("#preferences");
   assert.ok(await page.isDisabled("#privateTools"));
+  await page.click("#chooseGemini");
+  assert.equal(
+    await page.inputValue("#geminiRows [name=chat]"),
+    "gemini-helium-low",
+  );
+  for (const key of ["edit", "round", "solutions", "blind", "tools"])
+    assert.equal(
+      await page.inputValue("#geminiRows [name=" + key + "]"),
+      "gemini-4-neon-low",
+    );
+  await page.selectOption("#geminiRows [name=edit]", "gemini-4-neon-medium");
+  await page.click("#saveGemini");
+  await page.waitForFunction(
+    () => snapshot.geminiModels.edit === "gemini-4-neon-medium",
+  );
+  await page.reload();
+  await page.waitForSelector("#ideas");
+  await page.click("#preferences");
+  await page.click("#chooseGemini");
+  assert.equal(
+    await page.inputValue("#geminiRows [name=edit]"),
+    "gemini-4-neon-medium",
+  );
+  assert.equal(
+    await page.inputValue("#geminiRows [name=chat]"),
+    "gemini-helium-low",
+  );
+  await page.click("#geminiPanel .close");
+  await page.click("#preferences");
   await page.click('[data-open="api"]');
   const roles = await page
     .locator("#apiForm [name=role] option")
@@ -1320,8 +1399,7 @@ test("my messages align right and navigation crosses history pages without losin
 test(
   "apartment mirrors replies, preserves drafts and routes all five private chats without sending",
   {
-    timeout: 60000,
-    skip: !process.env.PUB_TEST_APARTMENT,
+    timeout: 90000,
   },
   async (t) => {
     const { url, prompts } = await mockChatServer(
@@ -1353,7 +1431,7 @@ test(
     ).contentFrame();
     await page.waitForSelector("#apartmentLoad", {
       state: "hidden",
-      timeout: 20000,
+      timeout: 45000,
     });
     assert.equal(
       await room.evaluate(() => {
@@ -1365,6 +1443,80 @@ test(
       }),
       "isolated",
     );
+    // The replay can interrupt a walk, but may not issue chat requests,
+    // lose a stair reservation, advance while paused or replace the route.
+    const replay = await room.evaluate(() => {
+      const before = people.map((p) => [p.pos.clone(), p.route, p.dest]);
+      const stairs = stairsOwner;
+      playShow("plane");
+      tick(3.85);
+      const airborne = plane.visible;
+      pause(true);
+      const at = time;
+      tick(2);
+      const frozen = time === at;
+      pause(false);
+      tick(2.25);
+      const landed = plane.visible && nose.distanceTo(rim) < 0.001;
+      tick(5.25);
+      const swimming = calf.visible;
+      $("show").click();
+      const restored =
+        !show &&
+        !flight &&
+        stairsOwner === stairs &&
+        people.every(
+          (p, i) =>
+            p.pos.equals(before[i][0]) &&
+            p.route === before[i][1] &&
+            p.dest === before[i][2],
+        );
+      return { airborne, frozen, landed, swimming, restored };
+    });
+    assert.deepEqual(replay, {
+      airborne: true,
+      frozen: true,
+      landed: true,
+      swimming: true,
+      restored: true,
+    });
+    const scenes = await room.evaluate(() => {
+      const seen = [];
+      const before = people.map((p) => p.pos.clone());
+      for (let i = 0; i < 5; i++) {
+        $(i ? "nextPlay" : "show").click();
+        seen.push(show.key);
+        tick(2.34);
+      }
+      $("show").click();
+      const restored = people.every(
+        (p, i) => p.body.visible && p.pos.equals(before[i]),
+      );
+      playShow("cookie");
+      tick(1.78);
+      const awake = people[2].wideEyes.value === 1 && people[2].mood.y === 0;
+      tick(0.56);
+      const stars = people[2].mood.y;
+      tick(4.42);
+      const wink = people[2].mood.x;
+      $("show").click();
+      return {
+        seen: seen.sort(),
+        restored,
+        awake,
+        stars,
+        wink,
+        relaxed: people[2].wideEyes.value === 0,
+      };
+    });
+    assert.deepEqual(scenes, {
+      seen: ["bedtime", "cookie", "petals", "spark", "tea"],
+      restored: true,
+      awake: true,
+      stars: 1,
+      wink: 1,
+      relaxed: true,
+    });
     await page.selectOption("#budget", "1");
     await page.fill("form textarea", "@Codex hello from group");
     await page.click("#send");
@@ -1473,6 +1625,32 @@ test(
     assert.equal(movement.count, 5);
     assert.ok(movement.onStairs);
     assert.ok(movement.closest > 1);
+    // Rehearse for ten minutes without drawing frames. Idle scenes must
+    // respect walls, stairs and the two-scene exclusion window.
+    const ambient = await room.evaluate(() => {
+      const events = [];
+      let last = null;
+      for (let i = 0; i < 3000; i++) {
+        tick(0.2, false, false);
+        const scene = duet || (flight?.gag && flight);
+        if (scene && scene !== last) {
+          const key = scene.key ?? "plane";
+          const [a, b] = actors(key);
+          if (
+            show ||
+            onSteps(a.pos) ||
+            a.pos.y !== b.pos.y ||
+            !clear(a.pos, b.pos) ||
+            events.slice(-2).includes(key)
+          )
+            return false;
+          events.push(key);
+        }
+        last = scene;
+      }
+      return events.length >= 3;
+    });
+    assert.ok(ambient);
     await page.click("#closeApartment");
     assert.equal(await page.locator("#apartmentDock iframe").count(), 0);
     assert.deepEqual(errors, []);

@@ -238,7 +238,7 @@ export class Toolbox {
           i === 0 && web,
           undefined,
           progress,
-          { counter },
+          { counter, geminiModel: frame?.geminiModel },
         );
         signal.throwIfAborted();
         evidence ??= reply.evidence;

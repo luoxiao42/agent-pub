@@ -112,8 +112,14 @@ export function apartmentAssets(home: string) {
     return;
   }
 }
+// A complete user pack takes precedence. Never mix models from two packs.
+export function resolveApartment(home: string) {
+  return (
+    apartmentAssets(home) ?? apartmentAssets(join(import.meta.dirname, ".."))
+  );
+}
 export async function apartment(home: string, res: ServerResponse) {
-  const assets = apartmentAssets(home);
+  const assets = resolveApartment(home);
   if (!assets) return res.writeHead(404).end();
   const nonce = randomBytes(16).toString("base64");
   res.setHeader("Cache-Control", "no-store");

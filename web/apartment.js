@@ -11,7 +11,34 @@ function rand() {
   seed = (seed * 1664525 + 1013904223) >>> 0;
   return seed / 4294967296;
 }
-let dirty = true;
+// A single pending callback serves animation and user-initiated redraws.
+// Before loading finishes and while hidden, there is nothing to schedule.
+let lastFrame = null,
+  pendingFrame = null;
+function requestDraw() {
+  if (lastFrame !== null && pendingFrame === null && !document.hidden)
+    pendingFrame = requestAnimationFrame(loop);
+}
+function loop(stamp) {
+  pendingFrame = null;
+  if (document.hidden) return;
+  const elapsed = stamp - lastFrame;
+  if (paused || elapsed >= 1000 / 32) {
+    tick(clamp(elapsed / 1000, 0, 0.115), paused);
+    lastFrame = stamp;
+  }
+  if (!paused) requestDraw();
+}
+document.addEventListener("visibilitychange", () => {
+  if (lastFrame === null) return;
+  if (document.hidden) {
+    if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
+    pendingFrame = null;
+  } else {
+    lastFrame = performance.now();
+    requestDraw();
+  }
+});
 const R = new T.WebGLRenderer({
   antialias: true,
   powerPreference: "low-power",
@@ -22,11 +49,14 @@ const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(39, 1, 0.045, 480);
 function resize() {
   if (!innerWidth || !innerHeight) return;
-  dirty = true;
-  R.setPixelRatio(
+  requestDraw();
+  R.setDrawingBufferSize(
+    innerWidth,
+    innerHeight,
     min(devicePixelRatio, 1.5, Math.sqrt(2350000 / (innerWidth * innerHeight))),
   );
-  R.setSize(innerWidth, innerHeight);
+  canvas.style.width = innerWidth + "px";
+  canvas.style.height = innerHeight + "px";
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 }
@@ -959,6 +989,15 @@ const slope0 = pt(A - 0.112, Z),
 
 // Character-space measurements in units of one standing height. Each character
 // has its own rest pose. No texture or vertex data is fetched by the scene.
+// lashLine: half width, height at centre, arch, outward tilt of open lashes.
+// shutLine: centre height and bend for relaxed and smiling eyes.
+// contour: face depth, curvature, lash weight, outer flick.
+// lid = half width, upper and lower reach from the eye line, depth before the fringe.
+// temple = distances from face centre to left/right hair, then slopes below/above the eye.
+// eyeOffset shifts both eyes together without moving the mouth or the hairline.
+// skinTone, browTone and cheekTone are sampled from each character's face.
+// browFade defines the transition back to the unmodified forehead texture.
+// strand replaces dark lash tips painted across the hair in the source textures.
 const cast = [
   {
     id: "gpt",
@@ -967,7 +1006,19 @@ const cast = [
     size: 1.62,
     center: 0.029,
     eye: 0.611,
-    span: 0.083,
+    span: 0.085,
+    lashLine: [0.052, 0.01, 0.002, 0],
+    shutLine: [-0.028, 0.009, -0.012, 0.011],
+    contour: [0.261, 1.2, 0.0085, 0.1],
+    lid: [0.059, 0.024, 0.058, 0.284],
+    skinTone: 0xfce6e3,
+    browTone: 0xf2dad5,
+    cheekTone: 0xffdfdd,
+    browFade: [0.021, 0.035],
+    temple: [0.148, 0.156, 0.17, 0.05],
+    strand: 0xe8dcea,
+    eyeOffset: 0,
+    lashes: 0x664358,
     pace: 1.02,
     lines: ["……你也要喝？", "别晃。满的。", "我在听。杯子也是。"],
   },
@@ -978,7 +1029,19 @@ const cast = [
     size: 1.56,
     center: -0.006,
     eye: 0.627,
-    span: 0.071,
+    span: 0.074,
+    lashLine: [0.047, 0.032, 0.026, 0.004],
+    shutLine: [-0.018, 0.013, 0.001, 0.016],
+    contour: [0.185, 1.75, 0.008, 0.89],
+    lid: [0.056, 0.047, 0.042, 0.186],
+    skinTone: 0xfcdada,
+    browTone: 0xfdd7ce,
+    cheekTone: 0xffcfcb,
+    browFade: [0.045, 0.067],
+    temple: [0.13, 0.13, 0.58, 0.04],
+    strand: 0xb88fe3,
+    eyeOffset: 0,
+    lashes: 0x562d4b,
     pace: 1.32,
     lines: [
       "嘘，尾巴自己在动。",
@@ -993,7 +1056,19 @@ const cast = [
     size: 1.54,
     center: -0.034,
     eye: 0.64,
-    span: 0.076,
+    span: 0.081,
+    lashLine: [0.048, 0.019, 0.01, -0.004],
+    shutLine: [-0.014, 0.008, 0, 0.015],
+    contour: [0.21, 1.65, 0.0085, 0.43],
+    lid: [0.058, 0.029, 0.03, 0.22],
+    skinTone: 0xfbdbd9,
+    browTone: 0xf3d6d5,
+    cheekTone: 0xfac6c5,
+    browFade: [0.027, 0.034],
+    temple: [0.136, 0.131, 0.54, 0.055],
+    strand: 0x4b5091,
+    eyeOffset: -0.001,
+    lashes: 0x302347,
     pace: 1.05,
     lines: [
       "你闻到饭香了吗？",
@@ -1008,7 +1083,19 @@ const cast = [
     size: 1.58,
     center: -0.01,
     eye: 0.598,
-    span: 0.071,
+    span: 0.074,
+    lashLine: [0.045, 0.024, 0.02, 0.003],
+    shutLine: [-0.016, 0.012, 0.002, 0.015],
+    contour: [0.16, 1.75, 0.0075, 1],
+    lid: [0.057, 0.034, 0.033, 0.166],
+    skinTone: 0xfbdfce,
+    browTone: 0xf9ceb7,
+    cheekTone: 0xfac9b4,
+    browFade: [0.029, 0.0345],
+    temple: [0.12, 0.138, 0.73, 0.19],
+    strand: 0xfacb9b,
+    eyeOffset: 0.009,
+    lashes: 0x5e3235,
     pace: 1.52,
     lines: ["谁把我小饼干吃了？", "我数到三，一起跳！", "嘿，被你抓住啦！"],
   },
@@ -1019,7 +1106,18 @@ const cast = [
     size: 1.57,
     center: 0.004,
     eye: 0.67,
-    span: 0.084,
+    span: 0.085,
+    lashLine: [0.048, 0.037, 0.026, 0.009],
+    shutLine: [-0.012, 0.012, 0.003, 0.018],
+    contour: [0.252, 1.7, 0.009, 0.78],
+    lid: [0.061, 0.052, 0.038, 0.263],
+    skinTone: 0xfedeca,
+    browTone: 0xfac8b0,
+    browFade: [0.047, 0.076],
+    temple: [0.132, 0.131, 0.72, -0.34],
+    strand: 0xe55420,
+    eyeOffset: 0,
+    lashes: 0x762f23,
     pace: 1.18,
     lines: [
       "我给你留了靠窗的位置。",
@@ -1140,49 +1238,358 @@ function bind(mesh, c) {
   const skin = new T.SkinnedMesh(g, mesh.material);
   skin.add(trunk);
   skin.bind(new T.Skeleton(bones));
-  skin.frustumCulled = false;
+  // A padded rest bound includes the swaying hair, ears, feet and tail.
+  // Avoid rebuilding a bounding sphere from every skinned vertex per pose.
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  skin.boundingSphere = g.boundingSphere.clone();
+  skin.boundingSphere.radius += 0.14;
   return { skin, trunk, head, curl, tail, cup, feet, arms, ears };
+}
+function setExpression(p, blink, smile, talk) {
+  p.expression.set(blink, smile, talk);
+  if (p.lidBacking) p.lidBacking.visible = blink > 0.8;
 }
 function face(p) {
   const m = p.skin.material,
     emote = { value: new T.Vector3() },
     eyes = { value: V(p.center, p.eye, p.span) };
+  // Tiny seams between texture islands otherwise show through as black
+  // specks across the closed lid.
+  m.side = T.DoubleSide;
+  if (p.id === "claude") {
+    m.defines = { ...m.defines, CLAUDE_LIDS: 1 };
+    // Keep the orange back hair from showing through gaps in the face mesh.
+    ball(
+      p.head,
+      flat(0xe2b9ac),
+      0,
+      p.eye - p.head.position.y - p.trunk.position.y,
+      0.144,
+      0.139,
+      0.078,
+      0.041,
+    );
+  } else if (p.id === "fish" || p.id === "gem") {
+    // Hide pinholes in the closed lid without covering the recessed open eyes.
+    p.lidBacking = ball(
+      p.head,
+      flat(p.id === "gem" ? 0xe6c1c5 : 0xdfbfc5),
+      0,
+      p.eye - p.head.position.y - p.trunk.position.y,
+      p.contour[0] - 0.073,
+      0.122,
+      0.056,
+      0.039,
+    );
+    p.lidBacking.visible = false;
+  }
+  if (p.id === "fish") {
+    m.defines = { ...m.defines, FISH_GLOW: 1 };
+    p.eyeLight = { value: 0.48 };
+    p.wideEyes = { value: 0 };
+  }
+  if (p.id === "gem") {
+    m.defines = { ...m.defines, GEM_SPARK: 1 };
+    p.eyeLight = { value: 0 };
+  }
   p.expression = emote.value;
+  p.mood = new T.Vector2();
   m.onBeforeCompile = (s) => {
+    if (p.eyeLight) s.uniforms.eyeLight = p.eyeLight;
+    if (p.wideEyes) s.uniforms.wideEyes = p.wideEyes;
     s.uniforms.expression = emote;
+    s.uniforms.mood = { value: p.mood };
     s.uniforms.eyes = eyes;
+    s.uniforms.lid = { value: new T.Vector4(...p.lid) };
+    s.uniforms.lashLine = { value: new T.Vector4(...p.lashLine) };
+    s.uniforms.shutLine = { value: new T.Vector4(...p.shutLine) };
+    s.uniforms.contour = { value: new T.Vector4(...p.contour) };
+    s.uniforms.temple = { value: new T.Vector4(...p.temple) };
+    s.uniforms.strand = { value: new T.Color(p.strand) };
+    s.uniforms.eyeOffset = { value: p.eyeOffset };
+    s.uniforms.browFade = { value: new T.Vector2(...p.browFade) };
+    s.uniforms.browTone = { value: new T.Color(p.browTone) };
+    s.uniforms.cheekTone = { value: new T.Color(p.cheekTone ?? p.skinTone) };
+    s.uniforms.skinTone = { value: new T.Color(p.skinTone) };
+    s.uniforms.lashes = { value: new T.Color(p.lashes) };
     s.uniforms.tint = { value: new T.Color(p.color) };
+    // The mesh has sculpted eye sockets. Use a smooth lid normal in the
+    // same bone space so the room lights don't outline the hidden iris.
+    const attributes = `
+      varying vec3 rest, lidNormal;
+      uniform vec3 eyes,expression;
+      uniform vec2 mood;
+      #ifdef FISH_GLOW
+      uniform float wideEyes;
+      #endif
+      float lidAmount(float x){
+        return max(expression.x,mood.x*(1.-smoothstep(-.026,.006,x-eyes.x)));
+      }
+      uniform vec4 lid,lashLine,shutLine,contour,temple;
+      uniform float eyeOffset;
+      // Positive on the face. Use the same hairline for the surface and its shading.
+      float templeGap(vec3 pt) {
+        float y=pt.y-eyes.y;
+        float dist=pt.x-eyes.x;
+        float limit=dist<0.?temple.x:temple.y;
+        float bend = sqrt(y*y+.000196);
+        return limit-abs(dist)-.5*(temple.z*(bend-y)+temple.w*(bend+y));
+      }
+    `;
     s.vertexShader =
-      "varying vec3 rest;\n" +
-      s.vertexShader.replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\nrest=position;",
-      );
+      attributes +
+      s.vertexShader
+        .replace(
+          "#include <skinnormal_vertex>",
+          `#include <skinnormal_vertex>
+        vec3 rounded = vec3((position.x-eyes.x)*3.,(position.y-eyes.y)*2.,1.);
+        lidNormal = normalMatrix * mat3(skinMatrix) * rounded;`,
+        )
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+        rest=position;
+        float blink=lidAmount(position.x);
+        #ifdef FISH_GLOW
+        // Open the sculpted lids around the iris. Carry the brow and tips of
+        // the fringe with the upper lash, easing out before the temples.
+        if(wideEyes>0. && rest.z>.08 && abs(rest.y-eyes.y)<.133){
+          float dy=rest.y-eyes.y;
+          float dx=abs(rest.x-eyes.x-.004);
+          float d=(dx-.074)/.056;
+          float arch=1.-smoothstep(.0,1.,abs(d)*.48+d*d*.39);
+          float upper=clamp((dy+.019)/.031,0.,1.);
+          float lift=mix(-.015,.031,upper)*arch;
+          lift+=.007*(1.-upper)*smoothstep(.23,.91,abs(d));
+          lift+=.003*smoothstep(.0,.7,d)*arch;
+          lift+=.015*(1.-smoothstep(.005,.043,dx))*upper;
+          float side=1.-smoothstep(.124,.17,dx);
+          lift+=.015*(1.-smoothstep(.018,.054,dx))*smoothstep(.19,.218,rest.z);
+          float band=smoothstep(-.064,-.021,dy)*(1.-smoothstep(.044,.132,dy));
+          transformed.y+=wideEyes*(1.-blink)*lift*band*side*smoothstep(.08,.126,rest.z);
+        }
+        #endif
+        // Lift the recessed iris into the rounded surface of a closed lid.
+        if(blink>0. && rest.z>.06 && abs(rest.y-eyes.y)<.09) {
+          float a=abs(rest.x-eyes.x);
+          float h=rest.y-eyes.y;
+          float side=(abs(rest.x-eyes.x-eyeOffset)-eyes.z)/lid.x;
+          float bound=length(vec2(side,h/(h>0.?lid.y:lid.z)));
+          float dome=contour.x-contour.y*a*a-1.8*h*h;
+          // Allow for the raised outer corner without pulling in the central bangs.
+          float cap=lid.w+mix(-.004,.004,smoothstep(-.3,.36,side));
+          float w=(1.-smoothstep(.99,1.33,bound))*smoothstep(.06,.1,rest.z)
+            *(1.-smoothstep(cap,cap+.009,rest.z));
+          w*=smoothstep(-.013,.002,templeGap(rest));
+          transformed.z=mix(rest.z,dome,w*smoothstep(.12,.94,blink));
+        }`,
+        );
     s.fragmentShader =
-      "varying vec3 rest; uniform vec3 eyes,expression,tint;\n" +
+      attributes +
+      "uniform vec3 tint,skinTone,lashes,strand,browTone,cheekTone; uniform vec2 browFade;\n#if defined(FISH_GLOW) || defined(GEM_SPARK)\nuniform float eyeLight;\n#endif\n" +
       s.fragmentShader
         .replace(
           "#include <map_fragment>",
           `#include <map_fragment>
+   float blink=lidAmount(rest.x);
    float gap=length(diffuseColor.rg-diffuseColor.gb);
    float blank=(1.-smoothstep(.006,.065,gap))*(1.-smoothstep(.035,.13,abs(diffuseColor.r-.216)));
    diffuseColor.rgb=mix(diffuseColor.rgb,tint,blank);
+   float a=abs(rest.x-eyes.x);
+   float off=abs(rest.x-eyes.x-eyeOffset)-eyes.z;
+   float x=off/lid.x;
+   float h=rest.y-eyes.y;
+   float front=smoothstep(.06,.10,rest.z);
+   float aa=clamp(fwidth(h)*.56,.001,.012);
+   float smoothLid=0.;
+   if(blink>0. && front>0. && abs(x)<1.68 && abs(h)<.08) {
+     // Cover the baked iris progressively, leaving the bangs in front of it.
+     float reach=h>0.?lid.y:lid.z;
+     vec2 edgeCoord=vec2(x,h/reach);
+     vec2 squared=edgeCoord*edgeCoord;
+     float edge=dot(squared,squared);
+     float surface=front*(1.-smoothstep(lid.w-.002,lid.w+.004,rest.z));
+     float mask=(1.-smoothstep(.95,2.15,edge))*surface;
+     float close=blink;
+     // Distinguish strands at the upper/outer edge from a similarly
+     // coloured iris in the centre. Feather into the original skin.
+     vec3 base=diffuseColor.rgb;
+     float outer=smoothstep(.40,.71,x);
+     float fringe=smoothstep(.48,.84,h/lid.y);
+     float above=smoothstep(lid.w-.017,lid.w-.008,rest.z);
+     float warm=smoothstep(.21,.39,base.r-base.b)*smoothstep(.16,.37,base.r);
+     float cool=smoothstep(.03,.13,base.b-base.r)*smoothstep(.10,.33,base.b);
+     float hair=max(warm,cool);
+     float border=templeGap(rest);
+     float gate=smoothstep(-.001-aa,.002+aa,border);
+     // Where the baked lashes cross the hairline, feather back into hair
+     // instead of carrying the skin colour all the way to the lash tips.
+     float wingHeight=abs(h-lashLine.y*.56);
+     float edgeBand=1.-smoothstep(.012,.029,wingHeight);
+     float ink=1.-smoothstep(.04,.32,max(base.r,base.b));
+     float wingDist=length(vec2(wingHeight,min(0.,border+.012)*.73));
+     float restore=1.-smoothstep(.011,.026,wingDist);
+     float edgeMix=restore*(1.-gate)*front*(1.-.85*smoothstep(.36,.75,base.r));
+     mask*=1.-hair*max(fringe,outer*above);
+     mask*=1.-smoothstep(.26,.89,abs(x))*smoothstep(.09,.32,base.r)*fringe;
+     float edgeSoft=smoothstep(.44,1.04,abs(x));
+     mask*=1.-smoothstep(.76,1.06,abs(x))*smoothstep(.42,.81,base.r)*.76;
+     mask*=1.-smoothstep(.78,1.07,h/lid.y)*smoothstep(.32,.56,base.r);
+     mask*=1.-smoothstep(.8,1.16,-h/lid.z)*smoothstep(.67,.95,base.r)*.4;
+
+     mask=max(mask,edgeBand*outer*front*max(ink,1.-max(above,fringe)*max(hair,fringe)));
+     float feather=1.-smoothstep(browFade.x,browFade.y,h);
+     #ifdef CLAUDE_LIDS
+     // Claude: the forehead and the orange fringe share a warm hue.
+     float orangeHair=smoothstep(.72,.91,base.r)*(1.-smoothstep(.17,.31,base.g))*smoothstep(.27,.63,x);
+     float extent=1.-smoothstep(.70,1.20,abs(x));
+     float hairEdge=smoothstep(.033,.059,h)*smoothstep(.06,.59,x)*smoothstep(.5,.89,base.r);
+     float upper=feather*extent*(1.-hairEdge*.84)*(1.-orangeHair)*surface;
+     mask=mix(mask,upper,smoothstep(.011,.031,h));
+     // Return to the original cheek below the iris, keeping the warm blush.
+     mask*=1.-smoothstep(.026,.045,-h)*smoothstep(.46,.70,base.g)*.74;
+     #else
+     float t=h/lid.y;
+     float span=1.-smoothstep(.78,1.19,abs(x));
+     // In the inner corner some blue belongs to the baked lash. Keep
+     // pigment on the raised fringe and temple, feather the rest into skin.
+     float lock=max(above,max(smoothstep(-.25,.23,x),smoothstep(.028,.043,h)));
+     float strandMask=max(cool*lock,warm*smoothstep(.155,.245,base.g-base.b));
+     float upper=feather*span*surface*(1.-strandMask*max(fringe,outer*above));
+     mask=max(mask,upper*smoothstep(.21,.67,t));
+     mask*=1.-smoothstep(.68,1.1,abs(x))*smoothstep(.50,.90,base.r)*smoothstep(.52,1.07,t)*.65;
+     #endif
+     mask*=gate;
+
+     // Follow the original lash arch first. Narrow the corners towards closure.
+     float smile=smoothstep(.06,.48,expression.y);
+     float radius=lashLine.x*(1.-(.11+.09*smile)*smoothstep(.14,1.,close));
+     float u=off/radius;
+     float openY=lashLine.y-lashLine.z*u*u+lashLine.w*u;
+     float shutY=mix(shutLine.x+shutLine.y*u*u,shutLine.z-shutLine.w*u*u,smile)+.48*lashLine.w*u;
+     float line=mix(openY,shutY,close*mix(.70,1.,smoothstep(0.,.55,close)));
+     // Taper at the inside, keeping enough coverage in a full-room view.
+     float width=max(contour.z*mix(1.,.49,close),.96*aa);
+     float taper=smoothstep(-1.09,-.33,u)*(1.-smoothstep(.64,1.14,u))*(.89+.15*u);
+     float thickness=width*taper;
+     float stroke=1.-smoothstep(thickness-aa,thickness+aa,abs(h-line));
+     stroke*=smoothstep(-1.04,-.90,u)*(1.-smoothstep(.95,1.08,u));
+     float wing=clamp((u-.53)/.63,0.,1.);
+     float wingY=line+mix(.021,.013,close)*wing*wing;
+     float flick=1.-smoothstep(.003*(1.-wing)-aa,.003*(1.-wing)+aa,abs(h-wingY));
+     float tip=clamp((u-.51)/.34,0.,1.);
+     float tuft=1.-smoothstep(.0007-aa,.0007+aa,abs(h-line-.009*tip));
+     flick*=4.*wing*(1.-wing);
+     tuft*=3.*tip*(1.-tip);
+     stroke=max(stroke,contour.w*max(flick,tuft));
+
+     // The lower lid rises last, narrowing the visible iris from both edges.
+     float cover=smoothstep(line-.003-aa,line+aa,h);
+     cover=max(cover,smoothstep(.68,1.,abs(u))*smoothstep(.12,.56,close));
+     float floorY=-lid.z*(1.-.72*u*u);
+     float lower=mix(floorY,shutY,smoothstep(.30,.97,close));
+     lower=max(lower,line-smoothstep(0.,1.,1.-close)*.128*(1.-smoothstep(.49,1.02,abs(u))));
+     cover=max(cover,1.-smoothstep(lower-aa,lower+.002+aa,h));
+
+     float arch=1.-smoothstep(.0,.024+aa,abs(h-line-.009));
+     #ifdef CLAUDE_LIDS
+     // Interpolate in linear colour between the cheek and forehead samples.
+     float cheek=smoothstep(.043,.127,a);
+     float warmth=mix(.78*cheek,1.,smoothstep(-.012,.064,h));
+     vec3 tone=mix(skinTone,browTone,warmth);
+     tone*=1.-.083*smoothstep(-.014,.065,h)-.08*smoothstep(.036,.072,h)*smoothstep(.0,.76,abs(x));
+     #else
+     // Match the bridge of the nose first, then fade to the surrounding skin.
+     float brow=smoothstep(-.016,lid.y,h);
+     float cheek=smoothstep(.12,.99,-h/lid.z)*smoothstep(.027,.095,a);
+     vec3 tone=mix(mix(skinTone,browTone,brow),cheekTone,cheek);
+     tone*=1.-.034*brow-.044*smoothstep(.56,1.1,abs(x))*smoothstep(.06,1.,h/lid.y);
+     #endif
+     tone*=1.-vec3(.025,.117,.105)*arch*(1.-edgeSoft);
+     float crease=(1.-smoothstep(.0001,.0018+aa,abs(h-line-.013+.003*u*u)))
+                  *smoothstep(.52,.98,close)*(1.-smoothstep(.16,.73,abs(u)));
+     tone*=1.-vec3(.075,.15,.14)*crease;
+     float shade=1.-smoothstep(.001,.012+aa,abs(h-line));
+     vec3 shut=mix(diffuseColor.rgb*(1.-.22*shade),tone,cover);
+     // Crossfade at the lash root, before the new lash moves away from it.
+     float fade=smoothstep(.015,.32,close);
+     mask*=fade;
+     edgeMix*=fade;
+     float seamShadow=1.-smoothstep(0.,.009,abs(border));
+     shut*=1.-.13*seamShadow;
+     smoothLid=edgeMix+mask*max(cover,stroke);
+     diffuseColor.rgb=base*(1.-mask-edgeMix)+mix(shut,lashes,stroke)*mask
+                      +strand*(1.-.21*seamShadow)*edgeMix;
+   }
   `,
+        )
+        .replace(
+          "#include <normal_fragment_maps>",
+          `#include <normal_fragment_maps>
+    if(smoothLid>0.) normal = normalize(mix(normal,normalize(lidNormal),smoothLid));`,
         )
         .replace(
           "#include <opaque_fragment>",
           `
    outgoingLight=mix(outgoingLight,diffuseColor.rgb,.43);
-   float a=abs(rest.x-eyes.x);
-   float side=(a-eyes.z)/.068;
-   float h=rest.y-eyes.y;
-   float front=smoothstep(.07,.14,rest.z);
-   float skin=front*(1.-smoothstep(.78,1.06,length(vec2(side,h/.052))));
-   float lash=(1.-smoothstep(.002,.004,abs(h-.005+.014*side*side)))*(1.-smoothstep(.59,.83,abs(side)));
-   outgoingLight=mix(outgoingLight,mix(vec3(.98,.733,.706),vec3(.072,.025,.097),lash),skin*expression.x);
    outgoingLight=mix(outgoingLight,vec3(1.,.18,.25),.51*expression.y*front*(1.-smoothstep(.005,.036,length(vec2(a-.099,h+.052)))));
    float lip=length(vec2((rest.x-eyes.x)*1.18,h+.058));
    outgoingLight=mix(outgoingLight,vec3(.52,.11,.13),expression.z*front*(1.-smoothstep(.011,.016,lip)));
+   #ifdef GEM_SPARK
+   if(eyeLight>0. && front>0. && blink<.6 && abs(x)<.96 && abs(h)<.038){
+     vec2 d=abs(vec2(off-.003,h+.003)/vec2(.019,.028));
+     float sparkle=1.-smoothstep(.07,.18,(d.x+.085)*(d.y+.085));
+     vec3 hue=rest.x<eyes.x?vec3(.94,.24,.77):vec3(1.,.61,.07);
+     outgoingLight+=eyeLight*(1.-smoothLid)*(sparkle*1.7+hue*.65*(1.-smoothstep(.4,1.72,length(d))));
+   }
+   #endif
+   #ifdef FISH_GLOW
+   // Keep the emissive crescent on the original blue iris, under the eyelids.
+   if (front>0. && abs(h)<.036 && abs(x)<.92 && blink<.98) {
+     float dx=rest.x-eyes.x-.004;
+     vec2 iris=vec2((abs(dx)-.072)/.032,(-h-.002)/.031);
+     float r=length(iris);
+     vec3 pigment=diffuseColor.rgb;
+     float blue=smoothstep(.025,.135,pigment.b-max(pigment.r,pigment.g));
+     float aperture=(1.-smoothstep(.91,1.09,r))*smoothstep(-.56,-.26,iris.y);
+     float visible=front*(1.-smoothLid)*(1.-smoothstep(.50,.98,blink));
+     float lower=smoothstep(-.18,.6,iris.y);
+     float ring=1.-smoothstep(.02,.19,abs(r-.59));
+     float halo=1.-smoothstep(.07,.63,length(iris-vec2(0.,.52)));
+     float pupil=1.-smoothstep(.11,.28,length(iris*vec2(1.13,.82)));
+     float light=blue*aperture*(.056+.21*halo+.50*ring*lower+.20*lower)*(1.-pupil);
+     vec2 d=abs(iris-vec2(.48,.32));
+     float star=1.-smoothstep(.009,.026,(d.x+.058)*(d.y+.058));
+     float spill=(1.-smoothstep(.43,1.19,r))*lower;
+     outgoingLight*=1.-.50*pupil*blue*visible;
+     // Keep the pupil round and the lower rim blue as the lid rises.
+     float alert=wideEyes*(1.-blink);
+     vec2 pupilUV=vec2((abs(dx)-.072)/.033,(h+.006)/.018);
+     float radius=length(pupilUV);
+     float core=1.-smoothstep(.34,.56,radius);
+     float dist=length(vec2(pupilUV.x,pupilUV.y*.79));
+     float irisEdge=smoothstep(.84,1.11,dist);
+     float lowerEdge=irisEdge*smoothstep(.015,.13,pigment.b-pigment.r)*smoothstep(-.16,.28,-pupilUV.y);
+     outgoingLight=mix(outgoingLight,vec3(.022,.096,.27),visible*alert*lowerEdge*.82);
+     vec3 deep=vec3(.005,.023,.109);
+     outgoingLight=mix(outgoingLight,deep,visible*alert*core);
+
+     outgoingLight+=visible*eyeLight*(light*(1.-.52*alert)*vec3(.048,.70,1.57)
+       +blue*star*(1.-.92*mood.y)*vec3(1.18,1.1,1.)+spill*vec3(0.,.046,.102));
+   }
+   #endif
+   if(mood.y>.001 && front>0. && blink<.83 && abs(h)<.034 && abs(x)<.82){
+     // A gold four-point catchlight centred in each iris, masked by its own lid.
+     vec2 q=abs(vec2(off,h+.005)/vec2(.022,.023));
+     #ifdef FISH_GLOW
+     q.y*=1.+.68*wideEyes;
+     #endif
+     float edge=(q.x+.17)*(q.y+.17);
+     float star=(1.-smoothstep(.17,.24,edge))*(1.-smoothstep(.78,1.,max(q.x,q.y)));
+     float weight=mood.y*(1.-smoothLid)*(1.-smoothstep(.15,.83,blink));
+     outgoingLight=mix(outgoingLight,vec3(1.4,.84,.07),star*weight);
+     outgoingLight+=vec3(.84,.74,.52)*weight*(1.-smoothstep(.04,.15,edge));
+   }
    #include <opaque_fragment>`,
         );
   };
@@ -1319,6 +1726,8 @@ function depart(p, d, manual = false) {
   p.blocked = 0;
   p.retryAt = 0;
   if (manual) {
+    p.chase = false;
+    p.warpTo = null;
     p.reaction = null;
     pause(false);
     p.marker.position.copy(d.point);
@@ -1420,9 +1829,1395 @@ function travel(p, dt) {
   p.turn += turnDelta(face - p.turn) * (1 - Math.exp(-dt * 7.6));
   p.walk = mix(p.walk, speed / p.pace, 1 - Math.exp(-dt * 15));
 }
+// Use scene time so pausing and stepping the scene also pause the eyelids.
+// A blink closes quickly, rests briefly and opens more slowly. Keep its
+// scheduling independent of the random stream used by navigation.
+function blinkAmount(p, cozy, age) {
+  if (cozy) {
+    p.blinkAt = time + 1.35 + 0.21 * p.index;
+    return ramp(0.06, 0.27, age) * (1 - ramp(1.68, 2.22, age));
+  }
+  const elapsed = (time - p.blinkAt) * (1 + 0.08 * sin(p.offset));
+  if (elapsed < 0) return 0;
+  if (elapsed >= 0.25) {
+    p.blinkAt = time + 3.25 + 1.14 * sin(time * 1.81 + p.offset);
+    return 0;
+  }
+  return ramp(0, 0.081, elapsed) * (1 - ramp(0.119, 0.25, elapsed));
+}
+// All of the little marks share a single 512×640 atlas and one dynamic mesh.
+// No extra lights, postprocessing, canvas uploads or particle timers per frame.
+function charmAtlas() {
+  return tex(
+    (c) => {
+      function tile(n, paint) {
+        c.save();
+        c.translate(64 + 128 * (n % 4), 64 + 128 * Math.floor(n / 4));
+        c.lineCap = c.lineJoin = "round";
+        paint();
+        c.restore();
+      }
+      function path(d, fill, edge, w = 5) {
+        const p = new Path2D(d);
+        if (edge) {
+          c.lineWidth = w;
+          c.strokeStyle = edge;
+          c.stroke(p);
+        }
+        if (fill) {
+          c.fillStyle = fill;
+          c.fill(p);
+        }
+      }
+      function dot(x, y, r, color) {
+        c.fillStyle = color;
+        c.beginPath();
+        c.arc(x, y, r, 0, TAU);
+        c.fill();
+      }
+      const white = "#fff";
+      tile(0, () => {
+        const g = c.createRadialGradient(0, 0, 1, 0, 0, 62);
+        g.addColorStop(0, white);
+        g.addColorStop(0.4, "#ffffff77");
+        g.addColorStop(1, "#ffffff00");
+        dot(0, 0, 63, g);
+      });
+      tile(1, () =>
+        path(
+          "M0 -55 Q8 -10 45 0 Q8 9 0 55 Q-9 9 -45 0 Q-9 -10 0 -55",
+          white,
+          "#ffbf49",
+          7,
+        ),
+      );
+      tile(2, () => {
+        c.shadowColor = "#7638cb";
+        c.shadowBlur = 7;
+        path(
+          "M0 -53 L46 26 H-46 Z M0 53 L-46 -26 H46 Z M0 -20 L15 0 0 20 -15 0 Z",
+          null,
+          "#fff3ff",
+          5,
+        );
+        path("M0 -47 A47 47 0 1 1 -.1 -47", null, "#e7baff", 4);
+      });
+      tile(3, () => {
+        for (const col of [white, "#ff70ac"]) {
+          const r = col === white ? 6 : 0;
+          for (const s of [-1, 1]) {
+            dot(s * 15, -32, 12 + r, col);
+            dot(s * 39, -10, 10 + r, col);
+          }
+          path(
+            "M-33 25 Q-29 13 -13 2 Q0 -7 13 2 Q29 13 33 25 Q40 48 15 42 Q0 36 -14 42 Q-39 48 -33 25",
+            col,
+            col,
+            r * 2 || 1,
+          );
+        }
+      });
+      tile(4, () => {
+        const d = "M-45 -14 Q-11 -10 -14 -45";
+        for (const [col, w] of [
+          [white, 24],
+          ["#f43f4f", 13],
+        ])
+          for (let i = 0; i < 4; i++) {
+            path(d, null, col, w);
+            c.rotate(PI / 2);
+          }
+      });
+      tile(5, () => {
+        const d =
+          "M-52 32 L-13 -14 -6 2 23 -35 18 -13 52 -35 9 14 6 1 -21 32 -18 12Z";
+        c.shadowBlur = 10;
+        c.shadowColor = "#ff8f00";
+        path(d, "#fffcdf", "#ffb30d", 7);
+      });
+      tile(6, () => {
+        for (let i = 0; i < 5; i++) {
+          c.rotate(TAU / 5);
+          path(
+            "M0 0 C-57 -34 -9 -70 0 -44 C9 -70 57 -34 0 0",
+            "#ff965c",
+            white,
+            5,
+          );
+        }
+        dot(0, 0, 13, "#fffbd0");
+      });
+      tile(7, () => {
+        path("M-38 -50 H19 L38 -31 V51 H-38Z", "#fffbed", "#df8547", 5);
+        path("M19 -50 V-31 H38", "#ffd094", "#df8547", 4);
+        path("M-24 -15 H18 M-24 0 H23 M-24 15 H4", null, "#e5a37b", 5);
+        dot(20, 30, 9, "#fe8156");
+      });
+      tile(8, () => {
+        const g = c.createLinearGradient(0, -50, 0, 50);
+        g.addColorStop(0, "#74ecffb0");
+        g.addColorStop(0.55, "#68cdff40");
+        g.addColorStop(1, "#38b2ffed");
+        dot(0, 0, 51, g);
+        path("M0 -51 A51 51 0 1 1 -.1 -51", null, "#ceffff", 5);
+        path("M-35 -16 Q-30 -31 -15 -35 M16 36 L25 31", null, white, 9);
+        dot(-34, 2, 4, white);
+      });
+      tile(9, () => {
+        path(
+          "M-29 -25 Q-58 21 -20 43 C10 62 56 28 31 -7 L30 10 Q20 -36 -8 -55 Q-1 -31 -16 -9Z",
+          "#ff852d",
+          "#ffdead",
+          5,
+        );
+        path("M0 42 Q-33 31 0 -17 Q37 36 0 42", "#fff487");
+      });
+      tile(10, () => {
+        c.shadowBlur = 6;
+        c.shadowColor = "#decdee";
+        path(
+          "M-41 21 C-69 5 -44 -20 -32 -18 C-34 -50 15 -57 23 -24 C56 -32 67 19 34 21 C31 48 -19 50 -20 31Q-40 39 -41 21",
+          white,
+          "#eee5f9",
+          4,
+        );
+      });
+      tile(11, () => {
+        path(
+          "M-56 -6 L-24 -19 -30 -52 -1 -30 27 -54 25 -20 55 -17 35 5 48 34 15 26 0 54 -14 27 -48 39 -34 10Z",
+          "#ffbf25",
+          white,
+          6,
+        );
+        path("M0 -34 L7 -7 33 0 7 7 0 34 -7 7 -33 0 -7 -7Z", white);
+      });
+      tile(12, () => {
+        c.fillStyle = white;
+        c.fillRect(-61, -61, 122, 122);
+      });
+      tile(13, () =>
+        path(
+          "M0 46 C-100 -28 -25 -73 0 -27 C25 -73 100 -28 0 46",
+          "#ff7a92",
+          white,
+          6,
+        ),
+      );
+      tile(14, () =>
+        path(
+          "M0 -56 Q8 -10 49 0 Q8 9 0 56 Q-9 9 -49 0 Q-9 -10 0 -56",
+          white,
+          "#bb78ff",
+          7,
+        ),
+      );
+      tile(15, () =>
+        path("M-8 49 C40 15 -46 -9 10 -53 C-18 -4 48 10 -8 49", white),
+      );
+      tile(16, () => {
+        dot(0, 0, 57, white);
+        dot(0, 0, 52, "#b95f25");
+        dot(-1, -3, 48, "#f5ac4d");
+        dot(-3, -8, 42, "#ffd478");
+        for (const [x, y] of [
+          [-18, -27],
+          [16, -20],
+          [-32, 0],
+          [1, 3],
+          [28, 11],
+          [-12, 27],
+        ]) {
+          dot(x, y, 8, "#7b4028");
+          dot(x - 2, y - 3, 3, "#b5794c");
+        }
+      });
+      tile(17, () => {
+        for (const [col, w] of [
+          [white, 14],
+          ["#64cbff", 7],
+        ]) {
+          for (let i = 0; i < 6; i++) {
+            c.rotate(PI / 3);
+            path("M0 0 V-51 M-13 -36 L0 -24 L13 -36", null, col, w);
+          }
+        }
+      });
+      tile(18, () => {
+        const d = "M-30 -27 H29 L-28 30 H30";
+        path(d, null, white, 28);
+        path(d, null, "#9473e8", 15);
+      });
+    },
+    512,
+    640,
+  );
+}
+function charmBatch() {
+  const limit = 128,
+    geo = new T.BufferGeometry(),
+    index = [];
+  function attr(name, n) {
+    const a = new T.BufferAttribute(new Float32Array(limit * 4 * n), n);
+    geo.setAttribute(name, a.setUsage(T.DynamicDrawUsage));
+    return a;
+  }
+  const pos = attr("position", 3),
+    uv = attr("uv", 2),
+    ink = attr("color", 4);
+  for (let i = 0; i < limit * 4; i += 4)
+    index.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  geo.setIndex(index);
+  const mat = new T.MeshBasicMaterial({
+    map: charmAtlas(),
+    transparent: true,
+    depthWrite: false,
+    vertexColors: true,
+    side: T.DoubleSide,
+  });
+  mat.forceSinglePass = true;
+  const sheet = new T.Mesh(geo, mat);
+  scene.add(sheet);
+  sheet.frustumCulled = false;
+  sheet.renderOrder = 4;
+  const tint = new T.Color(),
+    right = V(),
+    up = V(),
+    corner = V(),
+    center = V();
+  let n = 0;
+  function begin() {
+    n = 0;
+    right.setFromMatrixColumn(camera.matrixWorld, 0);
+    up.setFromMatrixColumn(camera.matrixWorld, 1);
+  }
+  function mark(
+    tile,
+    v,
+    size,
+    alpha = 1,
+    angle = 0,
+    color = 0xffffff,
+    height = size,
+  ) {
+    if (alpha <= 0.01 || size <= 0 || n >= limit) return;
+    const u = (tile % 4) * 0.25,
+      w = 1 - Math.floor(tile / 4) * 0.2,
+      c = cos(angle),
+      s = sin(angle);
+    tint.setHex(color);
+    for (let j = 0; j < 4; j++) {
+      const i = n * 4 + j,
+        b = j === 1 || j === 2,
+        h = j >= 2,
+        x = (b ? 0.5 : -0.5) * size,
+        y = (h ? 0.5 : -0.5) * height;
+      corner
+        .copy(v)
+        .addScaledVector(right, x * c - y * s)
+        .addScaledVector(up, x * s + y * c);
+      pos.setXYZ(i, corner.x, corner.y, corner.z);
+      ink.setXYZW(i, tint.r, tint.g, tint.b, sat(alpha));
+      uv.setXY(i, u + (b ? 0.245 : 0.005), w - (h ? 0.004 : 0.196));
+    }
+    n++;
+  }
+  const a = V(),
+    b = V();
+  function link(v, q, width, alpha, color) {
+    a.copy(v).project(camera);
+    b.copy(q).project(camera);
+    if (a.z > 1 || b.z > 1) return;
+    const x = (b.x - a.x) * camera.aspect,
+      y = b.y - a.y;
+    center.lerpVectors(v, q, 0.5);
+    const len =
+      (hypot(x, y) *
+        -a.copy(center).applyMatrix4(camera.matrixWorldInverse).z) /
+      camera.projectionMatrix.elements[5];
+    mark(12, center, len, alpha, atan2(y, x), color, width);
+  }
+  function finish() {
+    sheet.visible = n > 0;
+    if (!n) return;
+    geo.setDrawRange(0, n * 6);
+    for (const a of [pos, uv, ink]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, n * 4 * a.itemSize);
+      a.needsUpdate = true;
+    }
+  }
+  return { begin, mark, link, finish };
+}
+const charms = charmBatch();
+// Reuse the apartment's whale ornament, baked into a single translucent draw.
+function littleWhale() {
+  const model = group(scene),
+    verts = [],
+    colors = [];
+  whale(model, 0, -0.2, 0, 1);
+  model.updateMatrixWorld();
+  const v = V();
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry,
+      c = o.material.color;
+    for (let i = 0; i < (g.index?.count ?? g.attributes.position.count); i++) {
+      v.fromBufferAttribute(
+        g.attributes.position,
+        g.index ? g.index.getX(i) : i,
+      ).applyMatrix4(o.matrixWorld);
+      verts.push(v.x, v.y, v.z);
+      colors.push(c.r, c.g, c.b);
+    }
+  });
+  model.removeFromParent();
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(verts, 3));
+  g.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  g.computeVertexNormals();
+  return put(
+    scene,
+    new T.Mesh(
+      g,
+      new T.MeshLambertMaterial({
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+      }),
+    ),
+    0,
+    0,
+    0,
+  );
+}
+const calf = littleWhale();
+function glider() {
+  const g = new T.BufferGeometry(),
+    col = [],
+    indices = [];
+  for (let i = 0; i < 4; i++) {
+    const c = new T.Color([0xfff8db, 0xf09966, 0xffb881, 0xffecd2][i]);
+    for (let k = 0; k < 3; k++) col.push(c.r, c.g, c.b);
+    indices.push(i * 3, i * 3 + 1, i * 3 + 2);
+  }
+  g.setAttribute("position", new T.BufferAttribute(new Float32Array(36), 3));
+  g.setAttribute("color", new T.Float32BufferAttribute(col, 3));
+  g.setIndex(indices);
+  const sheet = new T.Mesh(
+    g,
+    new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
+  );
+  sheet.frustumCulled = false;
+  scene.add(sheet);
+  return sheet;
+}
+const plane = glider(),
+  nose = V(),
+  rim = V(),
+  launch = V(),
+  ahead = V(),
+  trail = V(),
+  prev = V();
+let flight = null,
+  nextScene = 13,
+  show = null;
+const envelope = (t, end, fade = 0.3) =>
+  ramp(0, fade, t) * ramp(end, end - fade, t);
+function sendPlane(gag) {
+  const author = people[4];
+  if (gag) {
+    nextScene = time + 60;
+  }
+  author.rig.updateWorldMatrix(true, false);
+  launch.set(0.2, 0.4, 0.21).applyMatrix4(author.rig.matrixWorld);
+  flight = {
+    at: time,
+    gag,
+    origin: launch.clone(),
+    end: gag
+      ? null
+      : author.pos.clone().add(V(author.pos.x > 0 ? -1.65 : 1.65, 1.35, 0.54)),
+  };
+}
+function flightPoint(v, u) {
+  const arc = sin(PI * u);
+  return v
+    .lerpVectors(flight.origin, flight.end ?? rim, u)
+    .addScaledVector(swoop, arc)
+    .addScaledVector(curlPath, arc * sin(TAU * u));
+}
+const swoop = V(0, 1.29, 0.88),
+  curlPath = V(0.2, 0.055, 0.08);
+function drawFlight() {
+  plane.visible = false;
+  if (!flight) return;
+  const age = time - flight.at,
+    land = age - 2.65,
+    fold = ramp(0, 0.45, age);
+  const opacity = envelope(age, flight.gag ? 4.5 : 2.65, 0.35);
+
+  if (opacity <= 0) return;
+  const dragon = people[0];
+  dragon.cup.updateWorldMatrix(true, false);
+  rim.set(0, 0.073, 0.107).applyMatrix4(dragon.cup.matrixWorld);
+  const u = sat((age - 0.45) / 2.2);
+  flightPoint(nose, u);
+  flightPoint(ahead, min(1, u + 0.012));
+  if (u > 0.91)
+    ahead.lerp(
+      trail.copy(nose).add(V(0.006, -0.0125, -0.007)),
+      ramp(0.91, 1, u),
+    );
+  plane.position.copy(nose);
+  plane.lookAt(ahead);
+  plane.rotateZ(0.43 * sin(9 * u) + 0.28);
+  plane.visible = true;
+  plane.scale.setScalar(opacity * (1 - 0.44 * ramp(0.78, 1, u)));
+  // Fold a flat sheet along the centre crease and bank into the turn.
+  const p = plane.geometry.attributes.position;
+  for (let i = 0; i < 4; i++) {
+    const s = i < 2 ? -1 : 1,
+      outer = i === 0 || i === 3;
+    p.setXYZ(i * 3, 0, 0, 0);
+    p.setXYZ(i * 3 + 1, s * mix(0.115, 0.031, fold), 0.034 * fold, -0.39);
+    p.setXYZ(
+      i * 3 + 2,
+      outer ? s * 0.245 : 0,
+      outer ? 0.1 * fold : -0.074 * fold,
+      outer ? -0.48 : -0.416,
+    );
+  }
+  p.needsUpdate = true;
+  for (let i = 0; i < 16; i++) {
+    const k = (age - 0.45 - i * 0.037) / 2.2;
+    if (k < 0 || k > 1) continue;
+    flightPoint(trail, k);
+    if (i > 0 && k + 0.017 <= 1)
+      charms.link(prev, trail, 0.016, (1 - i / 16) * 0.93, 0xffda88);
+    if (!(i % 4))
+      charms.mark(1, trail, 0.099, (1 - i / 16) * opacity, time + i);
+    prev.copy(trail);
+  }
+  if (flight.gag && land >= 0)
+    for (let i = 0; i < 7; i++) {
+      const k = sat(land / 0.63);
+      trail.copy(rim);
+      trail.x += cos(i * 2.4) * 0.31 * k;
+      trail.z += sin(i * 2.4) * 0.19 * k;
+      trail.y += 0.23 * sin(PI * k);
+      charms.mark(1, trail, 0.14, 1 - k, i + k * 3);
+    }
+}
+// A replay borrows the actors, never the path planner, turn queue or chat.
+// Live reactions take priority. Preserve reservations even halfway up the stairs.
+const places = [
+  [1.24, 2.05],
+  [0.02, 1.76],
+  [-2.34, 2.47],
+  [2.49, 1.94],
+  [-1.24, 2.22],
+];
+// A short scene owns only its two performers. Ambient scenes use the real
+// floor positions. Only a deliberate replay borrows the camera and blocking.
+const plays = {
+  cookie: {
+    title: "最后一块",
+    cast: ["grok", "fish"],
+    lines: [
+      [0, 0.15, 1.9, "这块饼干，谁要？"],
+      [1, 2.12, 3.46, "我我我我我！"],
+      [0, 4.56, 6.14, "你不是吃饱了吗？"],
+      [1, 6.28, 8.12, "饼干有自己的胃。"],
+    ],
+  },
+  tea: {
+    title: "三分冰",
+    cast: ["gpt", "fish"],
+    lines: [
+      [0, 0.12, 2.02, "有点烫。"],
+      [1, 2.2, 3.45, "我吹吹！"],
+      [0, 4.94, 6.47, "……整杯冻住了。"],
+      [1, 6.64, 8.2, "那就当冰棍儿。"],
+    ],
+  },
+  petals: {
+    title: "借朵花",
+    cast: ["claude", "gem"],
+    lines: [
+      [0, 0.1, 1.85, "耳朵借我一下。"],
+      [1, 2.05, 3.34, "不许打蝴蝶结哦。"],
+      [0, 4.6, 6.18, "好了，照照镜子？"],
+      [1, 6.38, 8.16, "……另一边也要。"],
+    ],
+  },
+  spark: {
+    title: "静电",
+    cast: ["gem", "grok"],
+    lines: [
+      [1, 0.14, 1.85, "来，击个掌！"],
+      [0, 2.36, 3.46, "嘶！有电！"],
+      [1, 4.74, 6.05, "再来一下？"],
+      [0, 6.26, 8.1, "尾巴都炸了！！"],
+    ],
+  },
+  bedtime: {
+    title: "再讲一遍",
+    cast: ["claude", "fish"],
+    lines: [
+      [0, 0.1, 1.93, "小鲸鱼游啊游……"],
+      [0, 2.12, 3.57, "游进了火锅店。"],
+      [1, 3.84, 5.65, "等一下，什么锅底？！"],
+      [0, 6.18, 8.21, "你刚刚都打呼了。"],
+    ],
+  },
+  plane: { title: "纸飞机", cast: ["claude", "gpt"] },
+};
+let duet = null;
+const historyOfPlays = [];
+function partOfDuet(p) {
+  return duet && (duet.left === p || duet.right === p);
+}
+function pickPlay(live) {
+  // Randomize independently from the navigation seed. Prefer the least
+  // recently seen eligible pair. Wait if only recent scenes are possible.
+  const candidates = Object.keys(plays).filter((key) => {
+    if (historyOfPlays.slice(-2).includes(key)) return false;
+    if (key === "plane" && !historyOfPlays.length) return false;
+    if (!live) return true;
+    const [a, b] = actors(key);
+    return (
+      !onSteps(a.pos) &&
+      a.pos.y === b.pos.y &&
+      a !== stairsOwner &&
+      b !== stairsOwner &&
+      a !== invited &&
+      b !== invited &&
+      a.sit < 0.02 &&
+      b.sit < 0.02 &&
+      a.pos.distanceTo(b.pos) < 4.1 &&
+      clear(a.pos, b.pos)
+    );
+  });
+  if (!candidates.length) return null;
+  const fresh = candidates.filter((k) => !historyOfPlays.includes(k));
+  if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
+  // No unseen pair is nearby. Pick from the two oldest suitable scenes.
+  const eligible = historyOfPlays.filter((k) => candidates.includes(k));
+  return eligible[Math.floor(Math.random() * min(2, eligible.length))];
+}
+function actors(key) {
+  return plays[key].cast.map((id) => people.find((p) => p.id === id));
+}
+function beginPlay(key, replay) {
+  const i = historyOfPlays.indexOf(key);
+  if (i >= 0) historyOfPlays.splice(i, 1);
+  historyOfPlays.push(key);
+  if (key === "plane") {
+    if (!replay) sendPlane(true);
+    return;
+  }
+  const [left, right] = actors(key);
+  duet = { key, at: time, left, right };
+  if (replay) {
+    for (const p of people) {
+      p.body.visible = partOfDuet(p);
+      if (!p.body.visible) continue;
+      p.pos.set(p === left ? -0.79 : 0.79, 0, 2.35);
+      p.turn = p === left ? 0.18 : -0.18;
+    }
+  }
+}
+function stopPlay() {
+  duet = null;
+  flight = null;
+  nextScene = time + 23 + Math.random() * 26;
+}
+function endShow() {
+  if (!show) return;
+  for (const [i, p] of people.entries()) {
+    const saved = show.saved[i];
+    p.body.visible = true;
+    p.pos.copy(saved.pos);
+    p.turn = saved.turn;
+    p.walk = saved.walk;
+    p.sit = saved.sit;
+    p.rig.scale.setScalar(p.size);
+  }
+  show = null;
+  stopPlay();
+  $("show").classList.remove("on");
+  $("show").setAttribute("aria-pressed", "false");
+  requestDraw();
+}
+function playShow(key = pickPlay(false)) {
+  if (!selected) return;
+  if (show) {
+    endShow();
+    return;
+  }
+  pause(false);
+  show = {
+    key,
+    at: time,
+    saved: people.map((p) => ({
+      pos: p.pos.clone(),
+      turn: p.turn,
+      walk: p.walk,
+      sit: p.sit,
+    })),
+  };
+  duet = null;
+  flight = null;
+  people.forEach((p, i) => {
+    p.warpTo = null;
+    p.pos.set(places[i][0], 0, places[i][1]);
+    p.turn = -0.13 * p.pos.x;
+    p.walk = p.sit = 0;
+  });
+  beginPlay(key, true);
+  $("show").classList.add("on");
+  $("show").setAttribute("aria-pressed", "true");
+}
+$("show").onclick = () => (show ? endShow() : playShow());
+$("nextPlay").onclick = () => {
+  endShow();
+  playShow();
+};
+function directScene() {
+  if (flight && time - flight.at > (flight.gag ? 11 : 2.65)) flight = null;
+  if (show) {
+    const t = time - show.at;
+    if (t > (duet ? 8.6 : 14)) {
+      endShow();
+      return;
+    }
+    if (!duet && !flight && t >= 3 && !show.launched) {
+      show.launched = true;
+      sendPlane(true);
+    }
+  } else if (duet) {
+    if (time - duet.at > 8.6) stopPlay();
+  } else if (time >= nextScene && !flight) {
+    nextScene = time + 3;
+    if (people.some((p) => p.thinking || p.reaction || time - p.mark < 3))
+      return;
+    const key = pickPlay(true);
+    if (key) beginPlay(key, false);
+  }
+}
+function gagTime() {
+  return flight?.gag ? time - flight.at : -10;
+}
+function watching(p) {
+  const a = gagTime();
+  return (
+    a >= 0 && p.pos.y === people[0].pos.y && p.pos.distanceTo(people[0].pos) < 5
+  );
+}
+function showLine(p) {
+  const t = show ? time - show.at : -1,
+    a = gagTime();
+  if (duet) {
+    if (!partOfDuet(p)) return "";
+    const age = time - duet.at;
+    for (const [index, start, end, line] of plays[duet.key].lines) {
+      if (age >= start && age < end && p === (index ? duet.right : duet.left))
+        return line;
+    }
+    return "";
+  }
+  if (show && t < 2.3 && p.id === "claude") return "我就顺手折了一下。";
+  if (!watching(p) || (!show && (p.thinking || p.reaction || p.until > time)))
+    return "";
+  if (p.id === "gem" && a > 0.12 && a < 1.13) return "哎？哎哎哎！";
+  if (p.id === "gpt" && a > 2.98 && a < 4.87) return "……我的茶。";
+  if (p.id === "grok" && a > 4.92 && a < 6.95) return "哈哈哈，泡稿子喝啊？";
+  if (p.id === "fish" && a > 7.6 && a < 10.55) return "呼……";
+  return "";
+}
+// Times below use simulation seconds, including the delayed punchline.
+function magicPose(p, dt) {
+  const t = show ? time - show.at : -10,
+    a = watching(p) ? gagTime() : -10;
+  const age = p.reaction ? time - p.reaction.at : 10,
+    touch = time - p.poked;
+  const fx = p.fx;
+  const thinking = show ? !duet && t < 2.7 : p.thinking && !p.reaction;
+  fx.think = mix(fx.think, +thinking, 1 - Math.exp(-dt * 8));
+  fx.reply = show ? -10 : p.reaction?.talking ? age : -10;
+  fx.poke = show ? -10 : touch;
+  const laugh = envelope(a - 3.3, 3.3),
+    peek = envelope(a - 2.36, 2.8, 0.6);
+  if (p.id === "gpt") {
+    fx.puff = show ? a - 3.25 : p.streak > 1 ? touch : -10;
+    fx.fire = show ? a - 6.55 : p.clicks % 5 === 0 ? touch : -10;
+    if (show) fx.reply = a - 6.28;
+    p.head.rotation.x += 0.149 * peek - 0.11 * envelope(fx.fire - 0.15, 0.9);
+    p.head.rotation.y += 0.35 * envelope(fx.fire, 1.24);
+    p.head.rotation.y -= 0.13 * peek;
+    p.cup.position.y -= 0.006 * peek;
+    p.expression.z = max(p.expression.z, envelope(fx.fire, 1.1));
+  }
+  if (p.id === "gem") {
+    const look = envelope(a, 2.95, 0.48);
+    const fish = people[2];
+    const bubble = duet ? -10 : show ? a - 7.45 : time - fish.swam - 0.44;
+    const nearby = p.pos.y === fish.pos.y && p.pos.distanceTo(fish.pos) < 3.25;
+    fx.bubble = nearby ? bubble : -10;
+    const following = envelope(fx.bubble, 2.64, 0.55);
+    p.head.rotation.y += Math.sign(fish.pos.x - p.pos.x) * following * 0.39;
+    p.head.rotation.x -= following * 0.16;
+    if (nearby && bubble > 1.75 && bubble < 2.65) fx.poke = bubble - 1.75;
+    p.head.rotation.y += 0.54 * look * sin(a * 1.59 - 1.9);
+    p.head.rotation.x -= 0.19 * look;
+    for (let i = 0; i < 2; i++)
+      p.ears[i].rotation.z +=
+        (i ? 1 : -1) *
+        (0.33 * envelope(fx.poke, 1.28) +
+          0.27 * (look + fx.think) * sin(time * 9 + i * 2));
+    if (show) fx.reply = a - 0.07;
+    p.eyeLight.value = envelope(fx.reply, 1, 0.24);
+  }
+  if (p.id === "grok") {
+    const chuckle = max(
+      laugh,
+      envelope(fx.poke - 0.82, 1.78),
+      p.reaction?.zone === "cheer" ? envelope(age, 2.35) : 0,
+    );
+    if (show) fx.reply = a - 3.34;
+    p.head.rotation.z += chuckle * 0.117 * sin(13 * time);
+    p.rig.rotation.x += 0.12 * chuckle;
+    p.rig.position.y += 0.091 * abs(sin(time * 11)) * chuckle;
+    if (chuckle > 0.05)
+      setExpression(p, max(p.expression.x, chuckle), chuckle, chuckle);
+    fx.warp = show ? a - 5.1 : time - p.warpAt;
+    if (show && !duet)
+      p.pos.x = places[p.index][0] + 0.43 * ramp(0.23, 0.36, fx.warp);
+    p.rig.scale.setScalar(
+      p.size * (1 - 0.96 * envelope(fx.warp - 0.08, 0.44, 0.15)),
+    );
+  }
+  if (p.id === "fish") {
+    const sleep =
+      !show && (p.reaction || p.thinking || p.walk > 0.2)
+        ? 0
+        : envelope(a - 1.54, 9.22, 0.8);
+    if (sleep > 0.01) {
+      p.head.rotation.x += sleep * (0.13 + 0.06 * sin(time * 2.8));
+      setExpression(p, max(sleep, p.expression.x), 0, 0);
+    }
+    fx.swim = duet ? -10 : show ? a - 7.05 : time - p.swam;
+  }
+  if (p.id === "claude") {
+    const release = envelope(a + 0.15, 1.25);
+    p.arms[1].rotation.x -= 0.94 * release;
+    p.arms[1].rotation.z -= 0.36 * release;
+    p.head.rotation.y += 0.33 * envelope(a, 3.9);
+    p.head.rotation.z += 0.19 * peek;
+    if (show) fx.poke = a - 3.94;
+    const resting =
+      !show &&
+      !partOfDuet(p) &&
+      !p.route.length &&
+      !p.reaction &&
+      !p.thinking &&
+      p.wait > 0.65 &&
+      time - p.restAt < 5;
+    p.sit = mix(p.sit, +resting, 1 - Math.exp(-dt * 6));
+    p.rig.position.y -= 0.2 * p.sit;
+    for (const foot of p.feet) foot.rotation.x -= 1.16 * p.sit;
+    p.head.rotation.x += 0.12 * p.sit;
+  }
+}
+// Short, bone-driven beats, timed against the same clock as eyelids.
+function duetPose(p) {
+  const { key, left, right, at } = duet,
+    t = time - at,
+    r = p === right;
+  const ease = envelope(t, 8.6, 0.48);
+  const other = r ? left : right;
+  const face = atan2(other.pos.x - p.pos.x, other.pos.z - p.pos.z);
+  p.head.rotation.y +=
+    ease * clamp(turnDelta(face - p.turn) * 0.23, -0.37, 0.37);
+  const reach = (amount) => {
+    const i = turnDelta(face - p.turn) > 0 ? 1 : 0;
+    p.arms[i].rotation.x -= 0.8 * amount;
+    p.arms[i].rotation.z += (i ? 1 : -1) * 0.57 * amount;
+  };
+  function hop(start, height = 0.23, duration = 0.58) {
+    const u = sat((t - start) / duration);
+    p.rig.position.y += 4 * height * u * (1 - u);
+    p.trunk.scale.y -=
+      0.055 * envelope(t - start - duration + 0.055, 0.21, 0.07);
+  }
+  function delight(start, duration) {
+    const age = t - start,
+      value = envelope(age, duration);
+    p.mood.y = value;
+    if (p.wideEyes) {
+      p.wideEyes.value = value;
+      p.mood.y *= ramp(0.49, 0.81, age);
+    }
+    p.expression.y = max(p.expression.y, value * 0.86);
+    p.expression.z = max(p.expression.z, value * (0.64 + 0.32 * sin(11 * t)));
+    if (p.id === "fish") {
+      p.eyeLight.value = max(p.eyeLight.value, 1.31 * value);
+      p.tail.rotation.y += value * 0.47 * sin(t * 13);
+      p.tail.rotation.z += value * 0.25;
+      for (const [i, arm] of p.arms.entries())
+        arm.rotation.z += (i ? 1 : -1) * value * (0.61 + 0.31 * sin(t * 16));
+    }
+  }
+  function wink(start) {
+    p.mood.x = envelope(t - start, 0.83, 0.17);
+    p.head.rotation.z += 0.16 * p.mood.x;
+    p.expression.y = max(p.expression.y, p.mood.x);
+  }
+  function grin(amount) {
+    if (amount > 0.01)
+      setExpression(p, max(amount, p.expression.x), amount, 0.74 * amount);
+  }
+  const line = showLine(p);
+  if (line) p.expression.z = max(p.expression.z, 0.29 + 0.26 * sin(16 * t));
+  if (key === "cookie") {
+    if (!r) {
+      reach(envelope(t - 0.38, 3.92));
+      p.head.rotation.z -= 0.19 * envelope(t - 3.85, 2.43);
+      p.fx.think = envelope(t - 4, 1.31);
+    } else {
+      delight(1.38, 2.8);
+      hop(1.68);
+      hop(2.31);
+      hop(3.42, 0.4, 0.72);
+      p.head.rotation.x -= 0.22 * envelope(t - 2.78, 1.24);
+      grin(envelope(t - 4.15, 1.62));
+      wink(6.44);
+      p.fx.swim = t - 5.18;
+    }
+  } else if (key === "tea") {
+    if (!r) {
+      p.cup.position.y += 0.021 * envelope(t - 0.2, 7.86);
+      p.head.rotation.x += 0.18 * envelope(t - 3.32, 4.47);
+      p.fx.puff = t - 4.02;
+      p.head.rotation.z += 0.14 * envelope(t - 4.6, 1.6);
+    } else {
+      wink(2.14);
+      reach(envelope(t - 2.56, 1.9));
+      hop(2.52, 0.15);
+      delight(3.58, 1.53);
+      grin(envelope(t - 6.35, 1.82));
+    }
+  } else if (key === "petals") {
+    if (!r) {
+      reach(envelope(t - 0.57, 3.56));
+      p.fx.poke = t - 1.18;
+      wink(4.78);
+    } else {
+      p.head.rotation.z -= 0.22 * envelope(t - 1.57, 2.4);
+      grin(envelope(t - 3.4, 0.94));
+      delight(4.4, 2.2);
+      p.head.rotation.z += 0.27 * envelope(t - 6.36, 1.86);
+      for (const ear of p.ears) ear.rotation.z += 0.19 * ease * sin(10 * t);
+    }
+  } else if (key === "spark") {
+    reach(envelope(t - 0.87, 1.45) + envelope(t - 4.71, 1.48));
+    const zap = envelope(t - 2, 0.85, 0.09) + envelope(t - 5.7, 1.58, 0.09);
+    p.rig.rotation.z += zap * 0.074 * sin(t * 38);
+    p.curl.rotation.z += zap * 0.35 * sin(t * 26);
+    if (!r) {
+      hop(2, 0.27);
+      hop(5.7, 0.38);
+      p.tail.rotation.z += zap * 0.68;
+      p.fx.poke = t - 5.86;
+      grin(zap);
+    } else {
+      wink(0.52);
+      grin(envelope(t - 2.6, 1.65));
+      p.fx.reply = t - 5.7;
+      p.fx.think = zap;
+    }
+  } else if (key === "bedtime") {
+    if (!r) {
+      p.fx.think = envelope(t, 3.47);
+      p.head.rotation.z += 0.2 * envelope(t - 4.16, 3.76);
+      grin(envelope(t - 6.38, 1.42));
+    } else {
+      const nap = envelope(t, 3.35, 0.4);
+      if (nap > 0.01) setExpression(p, nap, 0, 0);
+      p.head.rotation.x += nap * (0.21 + 0.06 * sin(t * 4));
+      hop(3.22, 0.42, 0.72);
+      hop(4.12);
+      hop(4.86);
+      delight(3.17, 3.17);
+      wink(7.13);
+    }
+  }
+}
+const prop = V(),
+  fromHand = V(),
+  toHand = V(),
+  dust = V();
+function drawDuet() {
+  const { left, right, at, key } = duet,
+    t = time - at;
+  left.rig.updateWorldMatrix(true, false);
+  right.rig.updateWorldMatrix(true, false);
+  const sign = left.pos.x <= right.pos.x ? 1 : -1;
+  fromHand.set(sign * 0.185, 0.415, 0.18).applyMatrix4(left.rig.matrixWorld);
+  toHand.set(-sign * 0.185, 0.415, 0.18).applyMatrix4(right.rig.matrixWorld);
+  function arc(u, height) {
+    prop.lerpVectors(fromHand, toHand, u);
+    prop.y += 4 * u * (1 - u) * height;
+    prop.z += 0.22 * sin(PI * u);
+  }
+  function burst(tile, start, span, radius, size, n) {
+    for (let i = 0; i < n; i++) {
+      const u = sat((t - start - 0.036 * i) / span),
+        a = (i * TAU) / n;
+      dust.copy(prop);
+      dust.x += cos(a) * radius * u;
+      dust.y += sin(a) * radius * u + 0.12 * u;
+      dust.z += 0.025;
+      charms.mark(tile, dust, size, envelope(u, 1, 0.21), u * 4 + i);
+    }
+  }
+  if (key === "cookie") {
+    right.head.updateWorldMatrix(true, false);
+    toHand.set(0, 0.095, 0.296).applyMatrix4(right.head.matrixWorld);
+    arc(sat((t - 2.8) / 1.01), 0.81);
+    charms.mark(16, prop, 0.32, envelope(t - 0.28, 3.66, 0.19), t * 3);
+    burst(1, 3.75, 0.66, 0.43, 0.17, 8);
+  } else if (key === "tea") {
+    left.cup.updateWorldMatrix(true, false);
+    fromHand.set(0, 0.088, 0.11).applyMatrix4(left.cup.matrixWorld);
+    charms.mark(15, fromHand, 0.29, envelope(t, 3.57), 0.15 * sin(t * 6));
+    for (let i = 0; i < 8; i++) {
+      const u = sat((t - 2.74 - 0.095 * i) / 0.86);
+      arc(1 - u, 0.45 + 0.09 * sin(2 * i));
+      charms.mark(8, prop, 0.14 + 0.08 * sin(i) ** 2, envelope(u, 1, 0.18));
+    }
+    prop.copy(fromHand);
+    burst(17, 3.5, 1.2, 0.67, 0.2, 9);
+    charms.mark(17, prop, 0.25, envelope(t - 3.52, 4.69), 0.28 * t);
+  } else if (key === "petals") {
+    right.head.updateWorldMatrix(true, false);
+    for (let i = 0; i < 2; i++) {
+      const a = t - (i ? 6.98 : 1.36),
+        u = sat(a / (i ? 0.84 : 2.14));
+      toHand
+        .set(i ? 0.185 : -0.185, 0.325, 0.129)
+        .applyMatrix4(right.head.matrixWorld);
+      arc(u, 0.66);
+      charms.mark(6, prop, 0.29, envelope(a, i ? 1.55 : 7.17), 4 * u);
+      if (!i) burst(13, 3.42, 1.02, 0.42, 0.13, 6);
+    }
+  } else if (key === "spark") {
+    for (const start of [2, 5.7]) {
+      const a = t - start,
+        k = envelope(a + 0.15, 1.08, 0.17);
+      if (!k) continue;
+      arc(0.5, 0.24);
+      charms.mark(11, prop, 0.43 * k, k, t * 4);
+      burst(5, start, 0.66, 0.71, 0.23, 8);
+      for (const hand of [fromHand, toHand]) {
+        dust.lerpVectors(prop, hand, 0.5);
+        dust.y += 0.12 * sin(32 * t);
+        charms.link(prop, dust, 0.036, k, 0xffca23);
+        charms.link(dust, hand, 0.024, k, 0xffffc2);
+      }
+    }
+  } else if (key === "bedtime") {
+    for (let i = 0; i < 3; i++) {
+      const u = (t * 0.7 + i / 3) % 1;
+      dust.copy(right.pos);
+      dust.x += 0.45 + 0.16 * u;
+      dust.y += 1.1 + 0.64 * u;
+      charms.mark(
+        18,
+        dust,
+        0.18 + 0.11 * u,
+        envelope(u, 1) * envelope(t, 3.23),
+        -0.12,
+      );
+    }
+    const u = sat((t - 3.37) / 2.96),
+      k = envelope(u, 1, 0.21);
+    if (k > 0.01) {
+      arc(u, 0.94);
+      calf.visible = true;
+      calf.material.opacity = 0.91 * k;
+      calf.position.copy(prop);
+      calf.scale.setScalar(0.76 * k);
+      calf.rotation.set(0.42 * (2 * u - 1), sign * 0.64, 0.24 * sin(7 * u));
+      burst(8, 3.49, 1.79, 0.68, 0.19, 12);
+    }
+  }
+}
+
+const charmPoint = V(),
+  starPrev = V(),
+  starPath = [
+    [-0.31, 0.91],
+    [-0.16, 1.03],
+    [0.03, 0.95],
+    [0.19, 1.065],
+    [0.31, 0.94],
+  ];
+function drawCharms() {
+  charms.begin();
+  calf.visible = false;
+  for (const p of people) {
+    if (!p.body.visible) continue;
+    const { think, reply, poke, puff, fire, swim, warp } = p.fx;
+    const t = time + p.offset,
+      s = p.size,
+      voice = envelope(reply, 2.65),
+      pat = envelope(poke, 2.1);
+    if (
+      !voice &&
+      !pat &&
+      think <= 0.01 &&
+      p.sit < 0.01 &&
+      !p.chase &&
+      !(p.fx.bubble > 0 && p.fx.bubble < 2.64) &&
+      !(swim > 0 && swim < 3.67) &&
+      !(warp > 0 && warp < 1.35) &&
+      !(puff > 0 && puff < 1.2) &&
+      !(fire > 0 && fire < 1.2)
+    )
+      continue;
+    const near = charmPoint.copy(p.pos);
+    near.y += 0.88;
+    near.project(camera);
+    if (abs(near.x) > 1.85 || abs(near.y) > 2.1 || near.z > 1) continue;
+    p.rig.updateWorldMatrix(true, false);
+    if (p.id === "gpt") {
+      p.trunk.updateWorldMatrix(false, false);
+      p.cup.updateWorldMatrix(false, false);
+      p.head.updateWorldMatrix(false, false);
+    }
+    function putMark(
+      tile,
+      x,
+      y,
+      z,
+      w,
+      alpha,
+      angle = 0,
+      color = 0xffffff,
+      bone = p.rig,
+      h = w,
+    ) {
+      if (alpha <= 0.01) return;
+      charmPoint.set(x, y, z).applyMatrix4(bone.matrixWorld);
+      charms.mark(tile, charmPoint, w * s, alpha, angle, color, h * s);
+    }
+    if (p.id === "gpt") {
+      if (!show && p.streak === 1)
+        putMark(
+          13,
+          0.28,
+          0.68 + 0.12 * sat(poke / 1.6),
+          0.22,
+          0.113,
+          pat,
+          -0.17,
+        );
+      for (const d of [-1, 1]) {
+        putMark(
+          0,
+          0.153 * d,
+          0.374,
+          0.085,
+          0.27,
+          think * 0.82,
+          0,
+          0xc980ff,
+          p.head,
+        );
+        putMark(
+          15,
+          0.025 * d + 0.016 * sin(4 * t),
+          0.15 + 0.026 * sin(t * 4 + d),
+          0.092,
+          0.083,
+          think * 0.7,
+          0.22 * d,
+          0xffffff,
+          p.cup,
+          0.18,
+        );
+        for (let i = 0; i < 3; i++) {
+          const u = sat((puff - 0.13 * i) / 0.87);
+          putMark(
+            10,
+            d * (0.036 + 0.28 * u),
+            0.099 + 0.082 * u * u,
+            0.27 + 0.21 * u,
+            0.076 + 0.116 * u,
+            0.84 * envelope(u, 1, 0.27),
+            d * u * 2,
+            0xffffff,
+            p.head,
+          );
+        }
+        putMark(
+          2,
+          0.38 * d,
+          0.34 + 0.24 * sat(reply / 2.65) + 0.07 * d,
+          0.15,
+          0.22,
+          voice,
+          0.52 * d * t,
+        );
+        putMark(14, 0.3 * d, 0.67 + 0.05 * sin(t * 3), 0.22, 0.088, voice, t);
+      }
+      const f = envelope(fire - 0.1, 1.08);
+      putMark(
+        9,
+        0,
+        0.055 + 0.017 * f,
+        0.31 + 0.22 * f,
+        0.17 * f,
+        f,
+        0.15 * sin(t * 22),
+        0xffffff,
+        p.head,
+        0.19 * f,
+      );
+      putMark(0, 0, 0.082, 0.3, 0.38, 0.54 * f, 0, 0xff982a, p.head);
+    }
+    if (p.id === "gem") {
+      if (p.fx.bubble > 0 && p.fx.bubble < 2.64) {
+        const u = sat(p.fx.bubble / 1.83),
+          rise = sin(u * PI);
+        charmPoint.lerpVectors(people[2].pos, p.pos, u);
+        charmPoint.x += 0.39 * u;
+        charmPoint.y += 1.04 + rise * 0.74 + 0.11 * u;
+        charmPoint.z += 0.49;
+        charms.mark(8, charmPoint, 0.3, envelope(p.fx.bubble, 1.88, 0.22));
+        charms.mark(
+          11,
+          charmPoint,
+          0.29,
+          envelope(p.fx.bubble - 1.74, 0.41, 0.16),
+          t,
+        );
+      }
+      if (think > 0.01 || voice > 0) {
+        for (let i = 0; i < 5; i++) {
+          const [x, y] = starPath[i],
+            k = ramp(0, 2.5, reply);
+          const alpha = max(think * ramp(0, 0.32, think - 0.14 * i), voice);
+          charmPoint
+            .set(x * (1 + k * 0.4), y + 0.02 * sin(t * 3 + i) + 0.19 * k, 0.12)
+            .applyMatrix4(p.rig.matrixWorld);
+          if (i)
+            charms.link(starPrev, charmPoint, 0.013, think * alpha, 0xffefff);
+          starPrev.copy(charmPoint);
+          charms.mark(0, charmPoint, 0.24, alpha * 0.65, 0, 0xbe82ff);
+          charms.mark(
+            i % 2 ? 1 : 14,
+            charmPoint,
+            0.15 + 0.04 * sin(t * 4 + i),
+            alpha,
+            t * 0.49,
+          );
+        }
+      }
+      putMark(3, 0.315, 0.72 + 0.12 * sat(poke / 1.7), 0.22, 0.196, pat, -0.32);
+      if (!show && p.chase && p.route.length) {
+        charmPoint.copy(p.pos).lerp(p.route[0], 0.48);
+        charmPoint.y += 0.66 + 0.2 * sin(5 * t);
+        charms.mark(1, charmPoint, 0.21, 0.96, t);
+      }
+    }
+    if (p.id === "grok") {
+      for (const d of [-1, 1]) {
+        putMark(
+          5,
+          d * 0.365,
+          0.67 + 0.027 * sin(15 * t + d),
+          0.084,
+          0.205,
+          think * (0.78 + 0.2 * sin(12 * t + d)),
+          d * 0.36 + 0.14 * sin(t * 15),
+        );
+        putMark(
+          11,
+          d * (0.36 + 0.047 * sin(t * 6)),
+          0.71 + 0.09 * d,
+          0.19,
+          0.25,
+          voice,
+          0.18 * sin(t * 7),
+        );
+        putMark(1, d * 0.33, 0.43, 0.24, 0.135, voice, t);
+        for (let i = 0; i < 3; i++) {
+          const u = sat((warp - 0.12 * i) / 0.96);
+          putMark(
+            10,
+            0.23 * d * u,
+            0.13 + 0.38 * u,
+            0.22,
+            0.36,
+            envelope(u, 1),
+            d * 2 * u,
+            0xffffff,
+            p.body,
+          );
+        }
+      }
+      putMark(4, 0.223, 0.8, 0.266, 0.16, envelope(poke, 1.1), -0.23);
+    }
+    if (p.id === "claude") {
+      for (let i = 0; i < 3; i++) {
+        const a = t * 1.65 + (i * TAU) / 3;
+        putMark(
+          0,
+          0.365 * cos(a),
+          0.365 + 0.075 * sin(a),
+          0.35 * sin(a),
+          0.35,
+          think * 0.68,
+          0,
+          0xffb337,
+        );
+        putMark(
+          7,
+          0.365 * cos(a),
+          0.365 + 0.075 * sin(a),
+          0.35 * sin(a),
+          0.165 * (0.22 + 0.78 * abs(cos(a * 1.6))),
+          max(think, p.sit * 0.85),
+          0.3 * sin(a),
+          0xffffff,
+          p.rig,
+          0.19,
+        );
+      }
+      for (let i = 0; i < 6; i++) {
+        const u = sat((poke - 0.095 * i) / 1.72),
+          d = i % 2 ? 1 : -1;
+        putMark(
+          6,
+          d * (0.2 + u * 0.23),
+          0.38 + u * 0.53 + 0.04 * sin(t * 4 + i),
+          0.25,
+          0.128,
+          envelope(u, 1, 0.21),
+          d * 4 * u,
+        );
+      }
+    }
+    if (p.id === "fish") {
+      const k = envelope(swim, 3.67, 0.55);
+      if (k > 0.01) {
+        const a = swim * 1.95;
+        calf.visible = true;
+        calf.scale.setScalar(0.52 * k);
+        calf.material.opacity = 0.84 * k;
+        calf.position
+          .set(0.52 * cos(a), 0.35 + 0.114 * sin(a * 2), 0.48 * sin(a))
+          .applyMatrix4(p.rig.matrixWorld);
+        calf.rotation.set(0, p.turn - a, -0.18 * sin(2 * a));
+        charms.mark(0, calf.position, 0.53, 0.46 * k, 0, 0x66edff);
+      }
+      const wet = max(think, voice, pat, k);
+      if (wet > 0.01)
+        for (let i = 0; i < 8; i++) {
+          const u = (t * 0.59 + i * 0.371) % 1;
+          putMark(
+            8,
+            (i % 2 ? 1 : -1) * (0.366 + 0.055 * sin(t * 3 + i)),
+            0.16 + u * 0.85,
+            0.12 + 0.18 * sin(i),
+            0.055 + 0.052 * sin(i * 3.1 + 0.67) ** 2,
+            wet * envelope(u, 1),
+          );
+        }
+    }
+  }
+  if (duet) drawDuet();
+  drawFlight();
+  charms.finish();
+}
+
+function idleTricks(p) {
+  if (show || onSteps(p.pos)) return;
+  if (
+    !p.reaction &&
+    !p.thinking &&
+    p.id === "fish" &&
+    p.walk > 0.45 &&
+    time - p.swam > 18
+  )
+    p.swam = time;
+  if (!p.reaction && !p.thinking && p.id === "gem" && !p.route.length) {
+    p.chase = false;
+    if (time > p.huntAt && p.wait > 0.5) {
+      p.huntAt = time + 29;
+      const target = spots.find(
+        (d) =>
+          d.point.y === p.pos.y &&
+          p.pos.distanceTo(d.point) > 1.35 &&
+          p.pos.distanceTo(d.point) < 3 &&
+          clear(p.pos, d.point) &&
+          people.every(
+            (q) => q === p || q.pos.distanceTo(d.point) > personalSpace,
+          ),
+      );
+      if (target) p.chase = depart(p, target);
+    }
+  }
+  if (
+    !p.reaction &&
+    !p.thinking &&
+    p.id === "claude" &&
+    !p.route.length &&
+    time - p.restAt > 32 &&
+    p.wait > 2.3
+  ) {
+    p.restAt = time;
+    p.wait = 5.75;
+  }
+  if (
+    p.id === "grok" &&
+    time - p.warpAt > 0.26 &&
+    time - p.warpAt < 0.42 &&
+    p.warpTo
+  ) {
+    const point = p.warpTo;
+    p.warpTo = null;
+    if (
+      people.every((q) => q === p || q.pos.distanceTo(point) > personalSpace)
+    ) {
+      if (stairsOwner === p) stairsOwner = null;
+      p.pos.copy(point);
+      p.dest = { point, name: "偷溜" };
+      p.route = [];
+      p.wait = 1.7;
+    }
+  }
+}
 function animate(p, dt) {
   if (p.reaction && time - p.reaction.at > 2.75) p.reaction = null;
-  travel(p, dt);
+  if (!partOfDuet(p) && (!watching(p) || gagTime() > 6.05)) idleTricks(p);
+  if (
+    !show &&
+    !partOfDuet(p) &&
+    !(watching(p) && !onSteps(p.pos) && gagTime() < 6.05 && !p.reaction)
+  ) {
+    travel(p, dt);
+  } else if (!show) {
+    p.walk *= Math.exp(-dt * 13);
+    const face = atan2(
+      camera.position.x - p.pos.x,
+      camera.position.z - p.pos.z,
+    );
+    p.turn += turnDelta(face - p.turn) * (1 - Math.exp(-dt * 5));
+  }
+
   const t = time + p.offset,
     age = p.reaction ? time - p.reaction.at : 0,
     zone = p.reaction?.zone;
@@ -1480,33 +3275,76 @@ function animate(p, dt) {
     p.ears[i].rotation.z =
       sign * 0.18 * (pulse + max(0, sin(3 * t + i) - 0.87) * 4) * sin(t * 13);
   }
-  const blink =
-    1 - ramp(0.038, 0.123, abs(((t + 0.1) % (3.1 + 0.18 * p.index)) - 1.45));
-  p.expression.set(
-    max(blink, cozy ? ramp(0.15, 0.38, pulse) : 0),
+  if (p.id === "fish") {
+    // Ease between idle, thinking and speaking even when a reply arrives mid-blink.
+    const intensity = 0.48 + 0.055 * sin(t * 2.15) + 0.97 * max(pulse, thought);
+    p.eyeLight.value = mix(p.eyeLight.value, intensity, 1 - Math.exp(-dt * 9));
+  }
+  setExpression(
+    p,
+    blinkAmount(p, cozy, age),
     cozy ? pulse : 0,
     talk ? pulse * abs(sin(age * 13)) : 0,
   );
+  magicPose(p, dt);
+  p.mood.set(0, 0);
+  if (p.wideEyes) p.wideEyes.value = 0;
+  if (partOfDuet(p)) duetPose(p);
+  else if (!show) {
+    if (zone === "cheer" || zone === "hello") p.mood.y = envelope(age, 1.66);
+    if (zone === "horn" || zone === "tail")
+      p.mood.x = envelope(age - 0.19, 0.86, 0.19);
+    if (p.id === "fish" && zone === "cheer") {
+      p.tail.rotation.y += 0.45 * sin(age * 16) * pulse;
+      p.arms[0].rotation.z -= 0.51 * pulse;
+      p.arms[1].rotation.z += 0.51 * pulse;
+    }
+  }
+  if (p.wideEyes) {
+    // Let the eyes open before the gold glint. A question or a poke can
+    // show the whole blue iris without triggering the star expression.
+    if (!show && !partOfDuet(p)) {
+      const startled = zone === "question" || zone === "surprise";
+      p.wideEyes.value = startled
+        ? ramp(0, 0.145, age) * ramp(2.05, 1.55, age)
+        : p.mood.y;
+      if (startled)
+        p.expression.y = max(p.expression.y, 0.33 * p.wideEyes.value);
+      p.mood.y *= ramp(0.49, 0.81, age);
+    }
+    p.head.rotation.x -= 0.048 * p.wideEyes.value;
+    p.eyeLight.value = max(p.eyeLight.value, p.wideEyes.value);
+  }
+  if (p.mood.x > 0.01 && p.expression.x < 0.8 && p.lidBacking) {
+    // Narrow the seam patch to the closed eye only.
+    p.lidBacking.visible = p.mood.x > 0.8;
+    p.lidBacking.scale.x = 0.057;
+    p.lidBacking.position.x = -p.span;
+  } else if (p.lidBacking) {
+    p.lidBacking.scale.x = 0.122;
+    p.lidBacking.position.x = 0;
+  }
   p.shadow.position.y = steps
     ? Math.ceil(clamp((p.pos.x - A) / step, 0, N)) * high - p.pos.y + 0.012
     : 0.04;
   p.shadow.material.opacity = steps ? 0.19 : 0.51 - bob;
-  p.marker.visible = time - p.mark < 1.6;
+  p.marker.visible = !show && time - p.mark < 1.6;
   p.marker.scale.setScalar(0.9 + 0.22 * sin(time * 9));
 }
 function pause(on) {
-  dirty = true;
+  requestDraw();
   paused = on;
   $("pause").classList.toggle("on", on);
   $("pause").setAttribute("aria-pressed", String(on));
 }
 function choose(p, follow = false) {
-  dirty = true;
+  requestDraw();
   selected = p;
   for (const q of people) {
     q.button.classList.toggle("on", q === p);
     q.button.setAttribute("aria-pressed", String(q === p));
   }
+
   if (follow) view("follow");
 }
 function say(p, line, dur = 2.45) {
@@ -1515,16 +3353,58 @@ function say(p, line, dur = 2.45) {
 }
 function react(p, zone, line = "", talking = false) {
   p.reaction = { zone, at: time, talking };
-  if (talking) p.until = 0;
+  if (talking) {
+    endShow();
+    p.until = 0;
+    p.warpTo = null;
+    p.poked = -20;
+    if (duet || flight?.gag) stopPlay();
+    // A real reply may launch a little solo plane, never a scripted group skit.
+    if (p.id === "claude" && !flight && time - p.lastPlane > 32) {
+      sendPlane(false);
+      p.lastPlane = time;
+    }
+  }
   if (line) say(p, line);
 }
 function touch(p, zone) {
+  endShow();
+  stopPlay();
   choose(p);
   pause(false);
+  p.streak = time - p.poked < 2 ? p.streak + 1 : 1;
+  p.poked = time;
+  if (p.id === "fish") {
+    p.swam = time;
+    if (zone === "cheek" && p.clicks % 2 === 0) zone = "surprise";
+  }
+  if (
+    p.id === "grok" &&
+    p.clicks % 3 === 2 &&
+    !onSteps(p.pos) &&
+    stairsOwner !== p
+  ) {
+    const dest = spots.find(
+      (d) =>
+        d.point.y === p.pos.y &&
+        p.pos.distanceTo(d.point) > 1.04 &&
+        p.pos.distanceTo(d.point) < 2.4 &&
+        clear(p.pos, d.point) &&
+        people.every(
+          (q) => q === p || q.pos.distanceTo(d.point) > personalSpace,
+        ),
+    );
+    if (dest) {
+      p.warpAt = time;
+      p.warpTo = dest.point;
+    }
+  }
   react(p, zone, p.lines[p.clicks++ % p.lines.length]);
   if (port) port.postMessage({ chat: p.id });
 }
 function guide(d) {
+  endShow();
+  stopPlay();
   if (invited === selected) invited = null;
   if (
     d.point.y === H &&
@@ -1561,7 +3441,7 @@ function guide(d) {
 function switchFloor() {
   if (invited === selected) {
     invited = null;
-    dirty = true;
+    requestDraw();
     return;
   }
   guide(selected.dest.point.y === 0 ? spots[1] : spots[0]);
@@ -1569,7 +3449,8 @@ function switchFloor() {
 const center = V(),
   offset = V();
 function view(k) {
-  dirty = true;
+  endShow();
+  requestDraw();
   mode = k;
   yaw = 0;
   pitch = 0;
@@ -1578,6 +3459,35 @@ function view(k) {
     $(name).classList.toggle("on", k === name);
 }
 function frame(dt, snap) {
+  if (show && duet) {
+    const t = time - show.at;
+    const close = envelope(t - 2.18, 4.96, 1.42);
+    center.set(0.082 * sin(t), 1.06, 2.36);
+    offset.set(
+      0.16 * sin(t * 0.64),
+      0.62,
+      max(3.91, 5.12 / camera.aspect) * (1 - 0.045 * close),
+    );
+    camera.position.copy(center).add(offset);
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+    return;
+  }
+  if (show) {
+    const t = time - show.at,
+      close = envelope(t - 4.57, 3.69, 0.96),
+      angle = 0.11 * sin(0.5 * t);
+    center.set(0.12 + close * 1.12, 1.04 - 0.14 * close, 1.96 + close * 0.16);
+    offset.set(
+      angle,
+      1.13 - close * 0.54,
+      max(5.15, 9.64 / camera.aspect) * (1 - 0.51 * close),
+    );
+    camera.position.copy(center).add(offset);
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+    return;
+  }
   const wide = mode === "wide",
     pos = selected.pos;
   const angle = yaw + (wide ? 0 : clamp(-pos.x * 0.124, -0.48, 0.48) - 0.062);
@@ -1612,6 +3522,7 @@ function tap(x, y) {
     who,
     zone;
   for (const p of people) {
+    if (!p.body.visible) continue;
     const probe = ray.ray
       .clone()
       .applyMatrix4(p.rig.matrixWorld.clone().invert());
@@ -1633,6 +3544,10 @@ function tap(x, y) {
   }
   if (who) {
     touch(who, zone);
+    return;
+  }
+  if (show) {
+    endShow();
     return;
   }
   const r = ray.ray;
@@ -1674,7 +3589,7 @@ $("call").onclick = () => {
   guide({ ...spots[0], call: true });
 };
 $("light").onclick = () => {
-  dirty = true;
+  requestDraw();
   evening = !evening;
   $("light").classList.toggle("on", evening);
   if (paused) {
@@ -1691,7 +3606,8 @@ canvas.onpointermove = (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dx = e.clientX - drag.x,
     dy = e.clientY - drag.y;
-  dirty = true;
+  requestDraw();
+  if (hypot(dx, dy) > 6) endShow();
   yaw = clamp(drag.yaw - dx * 0.006, -1.05, 1.05);
   pitch = clamp(drag.pitch + dy * 0.004, -0.195, 0.43);
 };
@@ -1706,8 +3622,9 @@ canvas.onpointerup = (e) => {
 };
 canvas.onpointercancel = () => (drag = null);
 canvas.onwheel = (e) => {
+  endShow();
   e.preventDefault();
-  dirty = true;
+  requestDraw();
   zoom = clamp(
     zoom * Math.exp(-e.deltaY * 0.0012),
     0.69,
@@ -1722,19 +3639,21 @@ addEventListener("keydown", (e) => {
   }
 });
 function overlay() {
-  $("hint").hidden = time > 4.4;
+  const hint = $("hint");
+  if (hint.hidden !== time > 4.4) hint.hidden = time > 4.4;
   const p = selected,
     level = onSteps(p.pos) ? "楼梯" : p.pos.y === H ? "二楼" : "一楼";
-  const text =
-    p.label +
-    " · " +
-    (paused
-      ? "休息中"
-      : p.reaction?.talking
-        ? "说话中"
-        : p.thinking
-          ? "思考中"
-          : level);
+  const text = show
+    ? "小剧场 · " + plays[show.key].title
+    : p.label +
+      " · " +
+      (paused
+        ? "休息中"
+        : p.reaction?.talking
+          ? "说话中"
+          : p.thinking
+            ? "思考中"
+            : level);
   if ($("status").textContent !== text) $("status").textContent = text;
   const floor =
     invited === p ? "取消上楼" : p.dest.point.y === 0 ? "去楼上" : "去楼下";
@@ -1742,13 +3661,16 @@ function overlay() {
     $("floor").lastElementChild.textContent = floor;
   for (const q of people) {
     const line =
-      q.until > time
-        ? q.line
-        : q.reaction?.talking
-          ? q.label + "  ♪"
-          : q.thinking
-            ? "•••"
-            : "";
+      showLine(q) ||
+      (show
+        ? ""
+        : q.until > time
+          ? q.line
+          : q.reaction?.talking
+            ? q.label + "  ♪"
+            : q.thinking
+              ? "•••"
+              : "");
     const state = q.reaction?.talking
       ? "speaking"
       : q.thinking
@@ -1757,14 +3679,24 @@ function overlay() {
     if (q.button.dataset.state !== state) q.button.dataset.state = state;
     const el = q.bubble;
     if (!line) {
-      el.hidden = true;
+      if (!el.hidden) el.hidden = true;
       continue;
     }
     const v = q.pos
       .clone()
-      .add(V(0, q.size + q.rig.position.y + 0.055, 0))
+      .add(
+        V(
+          0,
+          q.size +
+            q.rig.position.y +
+            (q.id === "gem" && q.thinking ? 0.26 : 0.055),
+          0,
+        ),
+      )
       .project(camera);
-    el.hidden = abs(v.x) > 1 || v.z > 1 || v.z < -1 || v.y < -1;
+    const hidden = abs(v.x) > 1 || v.z > 1 || v.z < -1 || v.y < -1;
+    if (el.hidden !== hidden) el.hidden = hidden;
+    if (hidden) continue;
     if (el.textContent !== line) el.textContent = line;
     el.style.left =
       clamp(((v.x + 1) * innerWidth) / 2, 97, innerWidth - 97) + "px";
@@ -1777,6 +3709,7 @@ function tick(delta, snap = false, draw = true) {
     do {
       const dt = min(0.033, left);
       time += dt;
+      directScene();
       for (const p of people) animate(p, dt);
       left -= dt;
     } while (left > 0.00001);
@@ -1786,6 +3719,7 @@ function tick(delta, snap = false, draw = true) {
   }
   frame(delta, snap);
   if (draw) {
+    drawCharms();
     overlay();
     R.render(scene, camera);
   }
@@ -1805,10 +3739,20 @@ function resident(g, c, i) {
     wait: [4.7, 2.1, 3.4, 0.72, 2.95][i],
     route: [],
     offset: i * 1.524,
+    blinkAt: [1.26, 2.34, 0.68, 3.08, 1.83][i],
     turn: -dest.point.x * 0.078,
     walk: 0,
     stride: 0,
     thinking: false,
+    lastPlane: -40,
+    fx: { think: 0 },
+    poked: -20,
+    streak: 0,
+    warpAt: -20,
+    swam: -9,
+    huntAt: 17,
+    sit: 0,
+    restAt: -12,
     clicks: 0,
     mark: -20,
     shadow: shade(body, 0, 0.04, 0, 1.56, 1.17, 0.52),
@@ -1841,8 +3785,10 @@ addEventListener("message", (event) => {
     return;
   port = event.ports[0];
   port.onmessage = ({ data }) => {
-    dirty = true;
+    requestDraw();
     if (data === "reset") {
+      endShow();
+      stopPlay();
       for (const p of people) {
         p.thinking = false;
         if (p.reaction?.talking) p.reaction = null;
@@ -1852,9 +3798,10 @@ addEventListener("message", (event) => {
     const p = people.find((q) => q.id === data?.id);
     if (!p) return;
     if (data.cue === "offline") say(p, "还没接入聊天，先陪我玩吧。");
-    else if (data.cue === "thinking" || data.cue === "quiet")
+    else if (data.cue === "thinking" || data.cue === "quiet") {
       p.thinking = data.cue === "thinking";
-    else if (["reply", "cheer", "question"].includes(data.cue) && !paused)
+      if (p.thinking && !show && (duet || flight?.gag)) stopPlay();
+    } else if (["reply", "cheer", "question"].includes(data.cue) && !paused)
       react(p, data.cue, "", true);
   };
   if (selected) port.postMessage("ready");
@@ -1876,16 +3823,8 @@ async function start() {
   tick(0.016, true);
   $("load").hidden = true;
   port?.postMessage("ready");
-  let last = performance.now();
-  function loop(stamp) {
-    if (!document.hidden && (!paused || dirty) && stamp - last >= 1000 / 32) {
-      tick(clamp((stamp - last) / 1000, 0, 0.115), paused);
-      last = stamp;
-      dirty = false;
-    }
-    requestAnimationFrame(loop);
-  }
-  requestAnimationFrame(loop);
+  lastFrame = performance.now();
+  requestDraw();
 }
 start().catch((e) => {
   console.error(e);

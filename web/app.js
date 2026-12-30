@@ -1105,8 +1105,58 @@ $("#preferences").onclick = () => {
   $("#preferencesTitle").textContent = inPanel
     ? "私聊设置 · " + current().direct
     : "设置";
+  $("#chooseGemini").hidden = !snapshot.versions.Gemini;
   preferences.showModal();
   renderRights(current());
+};
+const geminiPanel = $("#geminiPanel");
+$("#chooseGemini").onclick = () => {
+  const rows = $("#geminiRows");
+  rows.replaceChildren();
+  for (const [key, label] of Object.entries({
+    chat: "普通群聊与私聊",
+    photo: "看图聊天",
+    tools: "启用工具的私聊",
+    edit: "读稿与协作改稿",
+    round: "圆桌讨论",
+    solutions: "找方案",
+    blind: "独立终审",
+  })) {
+    const row = el("label", label),
+      picker = el("select", "");
+    picker.name = key;
+    for (const model of snapshot.modelOptions) {
+      const display = model
+        .replace(/^gemini-helium-/, "Helium · ")
+        .replace(/^gemini-4-neon-/, "Neon · ")
+        .replace(
+          /· (low|medium|high|xhigh)$/,
+          (_, level) =>
+            "· " +
+            { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh" }[
+              level
+            ],
+        );
+      picker.add(new Option(display, model));
+    }
+    picker.value = snapshot.geminiModels[key];
+    row.append(picker);
+    rows.append(row);
+  }
+  preferences.close();
+  geminiPanel.showModal();
+};
+$("#saveGemini").onclick = async () => {
+  const models = Object.fromEntries(
+    [...geminiPanel.querySelectorAll("select")].map((s) => [s.name, s.value]),
+  );
+  $("#saveGemini").disabled = true;
+  try {
+    await manageApi({ action: "geminiModels", models });
+    geminiPanel.close();
+  } finally {
+    $("#saveGemini").disabled = false;
+  }
 };
 for (const link of preferences.querySelectorAll("[data-open]"))
   link.onclick = () => {
