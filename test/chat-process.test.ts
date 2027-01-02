@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import {
   canContinue,
   closeProcesses,
+  prepareProcess,
   processChat,
 } from "../src/chat-process.ts";
 import { createRoom, Table } from "../src/room.ts";
@@ -21,6 +22,7 @@ function fixture(t: TestContext) {
     bin,
     `#!/usr/bin/env node
 const fs=require("node:fs");
+fs.appendFileSync("starts",process.pid+"\\n");
 const args=process.argv.slice(2);
 const grok=args.includes("agent");
 if(grok&&(!args.includes("grok-4.6")||!args.includes("--no-memory")||!fs.readFileSync(args[args.indexOf("--agent-profile")+1],"utf8").includes("tools: []")))process.exit(4)
@@ -72,9 +74,38 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
       prompt,
       signal,
     );
-  return { call, cwd };
+  return {
+    call,
+    cwd,
+    prepare: (who: string, room = "one") =>
+      prepareProcess({ who, room, cwd, bin, env: { PATH: process.env.PATH } }),
+  };
 }
 for (const who of ["Grok", "Codex"]) {
+  test(
+    who + " prepares without prompting and joins pending initialization",
+    { skip: process.platform === "win32" },
+    async (t) => {
+      const { call, cwd, prepare } = fixture(t);
+      await prepare(who);
+      assert.throws(() => readFileSync(join(cwd, "calls")), /ENOENT/);
+      const pid = readFileSync(join(cwd, "starts"), "utf8").trim();
+      const reply = await call(who);
+      assert.equal(reply?.text, pid + "-1");
+      await prepare(who, "two");
+      assert.equal((await call(who, reply?.id))?.text, pid + "-2");
+      closeProcesses();
+      const pending = prepare(who);
+      const next = await call(who);
+      await pending;
+      assert.ok(next);
+      assert.equal(
+        readFileSync(join(cwd, "starts"), "utf8").trim().split("\n").length,
+        2,
+      );
+      assert.equal(readFileSync(join(cwd, "calls"), "utf8"), "hi\nhi\nhi\n");
+    },
+  );
   test(
     who + " reuses one process, isolates rooms and accounts only current usage",
     { skip: process.platform === "win32" },

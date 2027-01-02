@@ -1232,7 +1232,57 @@ function setShortcut(modifier) {
   showShortcut();
 }
 $("#sendShortcut").onchange = (e) => setShortcut(e.target.value === "modifier");
+let preparingRoom,
+  preparedRoom,
+  preparedAt = 0;
+function prepareText() {
+  const room = id;
+  if (
+    !room ||
+    preparingRoom === room ||
+    (preparedRoom === room && performance.now() - preparedAt < 30000)
+  )
+    return;
+  preparingRoom = room;
+  setTimeout(() => {
+    if (preparingRoom !== room) return;
+    preparingRoom = undefined;
+    const r = current(),
+      mode = $("#budget").value;
+    if (
+      id !== room ||
+      !online ||
+      document.hidden ||
+      !r ||
+      r.phase !== "idle" ||
+      r.work ||
+      r.sourceGroup ||
+      input.disabled ||
+      !input.value.trim() ||
+      photoDrafts.has(room) ||
+      studyHost()?.hasRequest(document, room) ||
+      mode === "0" ||
+      mode === "light"
+    )
+      return;
+    const web = mode !== "free" && !$("#chatLookup").hidden && chatWeb.checked;
+    const targets = r.members.filter((a) =>
+      input.value.includes("@" + r.profiles[a].alias),
+    );
+    const members = (targets.length ? targets : r.members).filter(
+      (a) =>
+        ["Grok", "Codex", "Gemini"].includes(a) &&
+        !(web && snapshot.research[a]),
+    );
+    if (!members.length) return;
+    preparedRoom = room;
+    preparedAt = performance.now();
+    // No draft content crosses the boundary.
+    act("prepareText", { members }).catch(() => {});
+  }, 250);
+}
 input.oninput = () => {
+  prepareText();
   writing.recall();
   freeze();
   photoHint();

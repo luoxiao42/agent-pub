@@ -1,13 +1,15 @@
+import { park } from "./keepalive.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 // The CLI binds a stream to a single conversation. Only an explicit resume
 // of that conversation can take the idle process. Never replay a sent turn.
 type Idle = {
   child: ChildProcessWithoutNullStreams;
-  session: string;
+  session?: string;
+  room?: string;
   model: string;
   cwd: string;
-  timer: NodeJS.Timeout;
+  cancel: () => void;
 };
 let idle: Idle | undefined;
 function stop(child: Idle["child"]) {
@@ -19,11 +21,46 @@ function stop(child: Idle["child"]) {
 }
 export function closeChat() {
   if (!idle) return;
-  clearTimeout(idle.timer);
+  idle.cancel();
   stop(idle.child);
   idle = undefined;
 }
 
+function start(
+  bin: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const child = spawn(bin, args, { cwd, env, windowsHide: true });
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdin.on("error", () => {
+    child.kill();
+  });
+  child.once("close", () => {
+    if (idle?.child === child) {
+      idle.cancel();
+      idle = undefined;
+    }
+  });
+  child.once("error", () => {
+    if (idle?.child === child) closeChat();
+  });
+  return child;
+}
+export function prepareGemini(
+  bin: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  model: string,
+  room: string,
+) {
+  if (idle) return;
+  const child = start(bin, args, cwd, env);
+  idle = { child, cwd, model, room, cancel: park("spare", closeChat) };
+}
 export function streamChat<T extends { id: string }>(
   bin: string,
   args: string[],
@@ -35,35 +72,26 @@ export function streamChat<T extends { id: string }>(
   signal: AbortSignal,
   decode: (row: string) => T,
   progress?: (stage: string) => void,
+  room?: string,
 ): Promise<T> {
   signal.throwIfAborted();
   let child: Idle["child"];
   if (
     idle &&
     idle.session === session &&
+    idle.room === room &&
     idle.cwd === cwd &&
     idle.model === model &&
     idle.child.stdin.writable &&
     idle.child.exitCode === null &&
     idle.child.signalCode === null
   ) {
-    clearTimeout(idle.timer);
+    idle.cancel();
     child = idle.child;
     idle = undefined;
   } else {
     closeChat();
-    child = spawn(bin, args, { cwd, env, windowsHide: true });
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdin.on("error", () => {
-      child.kill();
-    });
-    child.once("close", () => {
-      if (idle?.child === child) {
-        clearTimeout(idle.timer);
-        idle = undefined;
-      }
-    });
+    child = start(bin, args, cwd, env);
   }
   return new Promise<T>((resolve, reject) => {
     let partial = "",
@@ -132,7 +160,8 @@ export function streamChat<T extends { id: string }>(
             session: reply.id,
             model,
             cwd,
-            timer: setTimeout(closeChat, 90000).unref(),
+            room,
+            cancel: park("chat", closeChat),
           };
           resolve(reply);
           return;

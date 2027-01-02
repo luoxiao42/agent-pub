@@ -367,7 +367,25 @@ test(
     await page.waitForSelector("#ideas");
     assert.equal(await page.inputValue("#budget"), "free");
     assert.ok(await page.isChecked("#chatWeb"));
+    const preparing = page.waitForResponse(
+      (res) =>
+        res.url().endsWith("/action") &&
+        res.request().postDataJSON()?.action === "prepareText",
+    );
     await page.fill("form textarea", "claude");
+    const prepared = await preparing;
+    assert.ok(prepared.ok());
+    const prepareData = prepared.request().postDataJSON();
+    assert.deepEqual(Object.keys(prepareData).sort(), [
+      "action",
+      "id",
+      "members",
+      "observed",
+    ]);
+    assert.ok(
+      prepareData.members.length &&
+        !JSON.stringify(prepareData).includes("claude"),
+    );
     await page.evaluate(() => {
       const field = document.querySelector("form textarea");
       field.dispatchEvent(new CompositionEvent("compositionstart"));
@@ -2313,6 +2331,8 @@ test("study focus restores chat, an unsent question and the writing position", a
     "#study.split",
   ])
     assert.equal(await p.isVisible(s), false);
+  // The editor restores focus on the next animation frame.
+  await p.waitForSelector("#bookEditor .ProseMirror:focus");
   await p.keyboard.insertText("下雨了");
   assert.equal(await ed.textContent(), "窗外下雨了");
   await p.keyboard.press("Escape");

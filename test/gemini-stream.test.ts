@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { closeChat, streamChat } from "../src/gemini-stream.ts";
+import { closeChat, streamChat, prepareGemini } from "../src/gemini-stream.ts";
 import { decodeGemini } from "../src/cli.ts";
 
 const fake = `
@@ -61,4 +61,30 @@ test("Gemini discards aborted, broken and mismatched streams without replay", as
   await assert.rejects(send(id, "helium", "wrong"), /会话不匹配/);
   await assert.rejects(send(id, "helium", "exit"), /完整消息/);
   assert.match((await send(id)).text, /\/1$/);
+});
+
+test("Gemini sends only the first real turn to a prepared matching room", async (t) => {
+  t.after(closeChat);
+  const args = ["-e", fake.replace("let turns=0", "let turns=10")];
+  const prepare = () =>
+    prepareGemini(process.execPath, args, process.cwd(), {}, "helium", "one");
+  const ask = (room: string) =>
+    streamChat(
+      process.execPath,
+      ["-e", fake],
+      process.cwd(),
+      {},
+      "helium",
+      undefined,
+      '{"content":"hi"}\n',
+      new AbortController().signal,
+      (line) => decodeGemini(line, false, "helium"),
+      undefined,
+      room,
+    );
+  prepare();
+  assert.match((await ask("one")).text, /\/11$/);
+  closeChat();
+  prepare();
+  assert.match((await ask("two")).text, /\/1$/);
 });

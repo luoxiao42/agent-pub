@@ -1,3 +1,4 @@
+import { park } from "./keepalive.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -33,7 +34,7 @@ type Result = {
   stopReason?: string;
 };
 const pool = new Map<boolean, PictureClient>();
-const idleMs = 180000;
+
 function diagnostic(raw: string, gemini: boolean) {
   if (/\b429\b|quota|rate.limit|resource.exhausted/i.test(raw))
     return "用量受限，请稍后再试";
@@ -52,7 +53,7 @@ class PictureClient {
   busy = false;
   closed = false;
   canClose = false;
-  idle?: NodeJS.Timeout;
+  idle?: () => void;
   error = "";
   current?: { id: string; text: string; progress?: Options["progress"] };
   pending?: {
@@ -102,14 +103,13 @@ class PictureClient {
     this.recycle();
   }
   recycle() {
-    clearTimeout(this.idle);
-    this.idle = setTimeout(() => this.stop(), idleMs);
-    this.idle.unref();
+    this.idle?.();
+    this.idle = park("image", () => this.stop());
   }
   stop(reason = "图片会话已关闭") {
     if (this.closed) return;
     this.closed = true;
-    clearTimeout(this.idle);
+    this.idle?.();
     if (pool.get(this.gemini) === this) pool.delete(this.gemini);
     this.pending?.reject(Error(this.error || reason));
     this.pending = undefined;
@@ -210,7 +210,7 @@ class PictureClient {
   async run({ signal, image, prompt, progress, gemini, geminiModel }: Options) {
     if (this.busy) throw Error("图片通道正在使用");
     this.busy = true;
-    clearTimeout(this.idle);
+    this.idle?.();
     const abort = () => this.stop("已停止看图");
     signal.addEventListener("abort", abort, { once: true });
     try {

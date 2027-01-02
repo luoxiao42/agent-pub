@@ -1,5 +1,6 @@
-import { processChat, liveId } from "./chat-process.ts";
-import { streamChat } from "./gemini-stream.ts";
+import { canPrepare } from "./keepalive.ts";
+import { prepareProcess, processChat, liveId } from "./chat-process.ts";
+import { prepareGemini, streamChat } from "./gemini-stream.ts";
 import { grokModel, readImage, warmImage } from "./acp.ts";
 import { tokens, turnUsage, type TokenUsage } from "./usage.ts";
 import { evidence } from "./research.ts";
@@ -350,6 +351,73 @@ export function warmPicture(who: string) {
   if (who === "Gemini" || who === "Grok")
     warmImage({ bin: bins[who], env: cliEnv(who), gemini: who === "Gemini" });
 }
+function workDir(who: string) {
+  return join(
+    process.env.AGENT_PUB_HOME || join(homedir(), ".agent-pub"),
+    "work",
+    who,
+  );
+}
+function geminiArgs(
+  requested: string,
+  web: boolean,
+  chat: boolean,
+  session?: string,
+) {
+  return [
+    "--sandbox",
+    "--disable-slash-commands",
+    ...(chat && requested.endsWith("-low") ? ["--effort", "low"] : []),
+    "--model",
+    requested,
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--settings",
+    JSON.stringify({
+      permissions: {
+        deny: [
+          "command(*)",
+          "mcp(*)",
+          "read_file(*)",
+          "write_file(*)",
+          "read_url(*)",
+          ...(!web ? ["search_web(*)"] : []),
+        ],
+      },
+    }),
+    ...(session ? ["--conversation", session] : []),
+  ];
+}
+export async function warmText(
+  who: string,
+  room: string,
+  model = chatModel,
+  valid = () => true,
+) {
+  if (!["Codex", "Grok", "Gemini"].includes(who) || !(await canPrepare()))
+    return;
+  const flags = await discover(who);
+  if (
+    !valid() ||
+    !flags.includes(
+      who === "Gemini"
+        ? "stream-json"
+        : who === "Grok"
+          ? "--no-memory"
+          : "--no-read-memories",
+    )
+  )
+    return;
+  const cwd = workDir(who),
+    bin = bins[who],
+    env = cliEnv(who);
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  if (who === "Gemini")
+    prepareGemini(bin, geminiArgs(model, false, true), cwd, env, model, room);
+  else await prepareProcess({ who, room, cwd, bin, env });
+}
 export const run: Runner = async (
   who,
   prompt,
@@ -372,11 +440,7 @@ export const run: Runner = async (
       ? await discover(who)
       : [];
   signal.throwIfAborted();
-  const cwd = join(
-    process.env.AGENT_PUB_HOME || join(homedir(), ".agent-pub"),
-    "work",
-    who,
-  );
+  const cwd = workDir(who);
   if (
     (who === "Grok" || who === "Codex") &&
     frame?.reusable &&
@@ -423,33 +487,7 @@ export const run: Runner = async (
     // Both chat schedulers omit the token budget. Workshops supply one.
     const chatEffort = workTokens === undefined ? ["--effort", "low"] : [];
     const args = gemini
-      ? [
-          "--sandbox",
-          "--disable-slash-commands",
-          ...(workTokens === undefined && requested.endsWith("-low")
-            ? chatEffort
-            : []),
-          "--model",
-          requested,
-          "--input-format",
-          "stream-json",
-          "--output-format",
-          "stream-json",
-          "--settings",
-          JSON.stringify({
-            permissions: {
-              deny: [
-                "command(*)",
-                "mcp(*)",
-                "read_file(*)",
-                "write_file(*)",
-                "read_url(*)",
-                ...(!web ? ["search_web(*)"] : []),
-              ],
-            },
-          }),
-          ...(session ? ["--conversation", session] : []),
-        ]
+      ? geminiArgs(requested, !!web, workTokens === undefined, session)
       : codex
         ? [
             "exec",
@@ -522,6 +560,7 @@ export const run: Runner = async (
           signal,
           (row) => decodeGemini(row, false, requested),
           progress,
+          frame?.room,
         ),
       );
       return;

@@ -1,5 +1,6 @@
+import { canPrepare } from "./keepalive.ts";
 import { Study } from "./study.ts";
-import { closeProcesses } from "./chat-process.ts";
+import { canContinue, closeProcesses } from "./chat-process.ts";
 import { closeChat } from "./gemini-stream.ts";
 import { apartment, resolveApartment } from "./apartment.ts";
 import { Toolbox } from "./tools.ts";
@@ -42,7 +43,14 @@ import {
 import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatModel, taskModel, run, version, warmPicture } from "./cli.ts";
+import {
+  chatModel,
+  taskModel,
+  run,
+  version,
+  warmText,
+  warmPicture,
+} from "./cli.ts";
 import { spawnSync } from "node:child_process";
 import { createRoom, Table, type Room } from "./room.ts";
 
@@ -712,14 +720,44 @@ const handle: RequestListener = async (req, res) => {
     } else if (box && table && action === "approve") {
       if (table.r.phase !== "busy") throw Error("请先确认本轮仍在进行");
       box.decide(key, yes);
+    } else if (action === "prepareText" && table) {
+      const r = table.r;
+      const valid = () =>
+        !closing &&
+        rooms.get(id) === table &&
+        r.updated === observed &&
+        !r.work &&
+        !r.archived &&
+        !r.sourceGroup &&
+        !box?.enabled &&
+        r.phase === "idle";
+      if (valid() && Array.isArray(members)) {
+        for (const who of r.members) {
+          const old = r.sessions[who];
+          const eligible = () =>
+            valid() &&
+            available.includes(who) &&
+            !limits.active.has(who) &&
+            (limits.blocked.get(who) || 0) <= Date.now();
+          if (
+            members.includes(who) &&
+            eligible() &&
+            (!old || !canContinue(who, old.id, id))
+          )
+            void warmText(who, id, table.geminiModel(), eligible).catch(() => {
+              /* Optional. Sending still works cold. */
+            });
+        }
+      }
     } else if (action === "warm" && table && !table.r.work) {
-      for (const who of table.r.members)
-        if (
-          available.includes(who) &&
-          !limits.active.has(who) &&
-          (limits.blocked.get(who) || 0) <= Date.now()
-        )
-          warmPicture(who);
+      if ((await canPrepare("image")) && !closing && rooms.get(id) === table)
+        for (const who of table.r.members)
+          if (
+            available.includes(who) &&
+            !limits.active.has(who) &&
+            (limits.blocked.get(who) || 0) <= Date.now()
+          )
+            warmPicture(who);
     } else if (action === "direct") {
       if (!available.includes(text)) throw Error("请先连接这位成员");
       const r = fresh();

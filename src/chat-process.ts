@@ -1,3 +1,4 @@
+import { park } from "./keepalive.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFileSync, rmSync } from "node:fs";
@@ -60,7 +61,8 @@ class Chat {
   child;
   closed = false;
   busy = false;
-  idle?: NodeJS.Timeout;
+  idle?: () => void;
+  preparing?: Promise<void>;
   seq = 0;
   id = "";
   model = "";
@@ -161,7 +163,7 @@ class Chat {
     this.error = reason;
     if (clients.get(this.options.who) === this)
       clients.delete(this.options.who);
-    clearTimeout(this.idle);
+    this.idle?.();
     this.pending?.reject(Error(this.options.who + " · " + reason));
     this.pending = undefined;
     this.turn?.finish();
@@ -261,13 +263,16 @@ class Chat {
     }
     if (t.text.length > 50000) this.stop("回复过长");
   }
+  async handshake() {
+    await this.call("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: {},
+    });
+  }
   async open() {
     const { cwd } = this.options;
     if (this.grok) {
-      await this.call("initialize", {
-        protocolVersion: 1,
-        clientCapabilities: {},
-      });
+      if (!this.preparing) await this.handshake();
       const r = await this.call("session/new", { cwd, mcpServers: [] });
       this.id = r.sessionId || "";
       let controls = r.configOptions;
@@ -353,6 +358,24 @@ class Chat {
   }
 }
 
+export async function prepareProcess(options: Options) {
+  if (clients.has(options.who)) return;
+  const c = new Chat(options);
+  clients.set(options.who, c);
+  const timer = setTimeout(() => c.stop("连接超时"), 12000).unref();
+  try {
+    // Opening a Grok session also starts configured tool servers. Wait
+    // for a real message before doing so.
+    c.preparing = c.grok ? c.handshake() : c.open();
+    await c.preparing;
+    if (!c.busy && !c.closed) c.idle = park("spare", () => c.stop());
+  } catch {
+    c.stop();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Undefined means initialization failed before any chat text was submitted.
 // After submission even an ambiguous disconnect must never cause a replay.
 export async function processChat(
@@ -367,13 +390,20 @@ export async function processChat(
   let c = clients.get(who);
   if (c?.busy) throw Error(who + " 正在发言");
   if (!session) {
-    c?.stop();
-    try {
-      c = new Chat(options);
-    } catch {
-      return undefined;
+    if (
+      !c?.preparing ||
+      c.options.room !== options.room ||
+      c.options.cwd !== options.cwd ||
+      c.options.bin !== options.bin
+    ) {
+      c?.stop();
+      try {
+        c = new Chat(options);
+      } catch {
+        return undefined;
+      }
+      clients.set(who, c);
     }
-    clients.set(who, c);
   } else if (
     !c ||
     c.key !== session ||
@@ -382,20 +412,25 @@ export async function processChat(
   )
     throw Error("会话已过期，请重试");
   c.busy = true;
-  clearTimeout(c.idle);
+  c.idle?.();
   const client = c;
   const abort = () => client.stop("已停止");
   signal.addEventListener("abort", abort, { once: true });
   let timer = setTimeout(() => client.stop("连接超时"), 12000);
   let submitted = false;
   try {
-    if (!session) await c.open();
+    if (!session) {
+      if (c.preparing) await c.preparing;
+      if (!c.preparing || c.grok) await c.open();
+      c.preparing = undefined;
+      if (c.closed) throw Error("连接已关闭");
+    }
     clearTimeout(timer);
     signal.throwIfAborted();
     timer = setTimeout(() => client.stop("响应超过 180 秒"), 180000);
     submitted = true;
     const reply = await c.ask(prompt, progress);
-    c.idle = setTimeout(() => client.stop(), 90000).unref();
+    c.idle = park("chat", () => client.stop());
     return reply;
   } catch (error) {
     c.stop();
