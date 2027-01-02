@@ -2451,3 +2451,41 @@ test("study attaches prior writing to one private rewrite and refuses to overwri
   assert.equal(await p.evaluate(() => current().posts.length), 0);
   assert.deepEqual(errors, []);
 });
+test("research room: a selected card reaches a mock CLI once and sleeps", async (t) => {
+  const { url, prompts } = await mockChatServer(t, "", ["Gemini"]);
+  const b = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => b.close());
+  const p = await b.newPage();
+  p.setDefaultTimeout(6500);
+  await p.goto(url);
+  await p.locator(".welcomeSetup").getByText("确认成员").click();
+  await p.click("#preferences");
+  if (await p.isVisible("#chatWeb")) await p.uncheck("#chatWeb");
+  await p.click("#labOpen");
+  await p.selectOption("#labWho", "Codex");
+  await p.fill("#labKey", "样本");
+  await p.fill("#labBody", "ledger-apple");
+  await p.check("#labOn");
+  await p.click("#labForm button");
+  await p.waitForFunction(() => current().ledger[0]?.state === "on");
+  const send = async (n) => {
+    await p.evaluate(
+      (n) =>
+        act("send", { text: "@Codex 讨论样本 " + n, web: false, budget: 1 }),
+      n,
+    );
+    await p.waitForFunction(
+      (n) => current().phase === "idle" && current().posts.length >= 2 * n,
+      n,
+    );
+  };
+  await send(1);
+  assert.match(prompts().at(-1), /ledger-apple/);
+  await p.click("#preferences");
+  await p.click("#labOpen");
+  assert.match(await p.innerText("#labCards"), /成功请求发送 1 次/);
+  await p.locator("#labCards").getByText("休眠", { exact: true }).click();
+  await p.waitForFunction(() => current().ledger[0].state === "sleep");
+  await send(2);
+  assert.doesNotMatch(prompts().at(-1), /ledger-apple/);
+});

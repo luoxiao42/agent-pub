@@ -637,6 +637,13 @@ function render() {
   const r = current();
   if (!r) return;
   writing.sync(r);
+  $("#labOpen").hidden = !!r.work;
+  if (
+    $("#lab").open &&
+    ($("#lab").dataset.room !== r.id ||
+      $("#lab").dataset.version !== String(r.updated))
+  )
+    $("#lab").close();
 
   if (modeKey !== r.id + r.free) {
     modeKey = r.id + r.free;
@@ -3825,3 +3832,117 @@ async function refreshUsage() {
 }
 
 const writing = initWriting();
+
+$("#labOpen").onclick = () => {
+  const r = current(),
+    panel = $("#lab"),
+    form = $("#labForm"),
+    cards = $("#labCards"),
+    source = $("#labSource"),
+    who = $("#labWho");
+  if (!r || r.work) return;
+  if (r.phase !== "idle" || r.archived) return alert("请先回到空闲对话");
+  preferences.close();
+  form.reset();
+  panel.dataset.room = r.id;
+  panel.dataset.version = String(r.updated);
+  $("#labHint").textContent =
+    !$("#chatLookup").hidden && chatWeb.checked
+      ? "按需联网已打开，聊天卡暂停。请在设置中关闭按需联网后试用。"
+      : "聊天卡可用于普通文字对话。书房卡仅用于向此房间请教。";
+  $("#labTitle").textContent = r.title + " · " + (r.direct || "群聊");
+  who.replaceChildren(
+    new Option("全体成员", ""),
+    ...r.members.map((a) => new Option(a, a)),
+  );
+  if (r.direct) who.value = r.direct;
+  const recent = r.posts
+    .slice(r.since)
+    .filter((p) => !p.photo && !p.studyTurn && !p.article && p.text)
+    .slice(-20)
+    .reverse();
+  source.replaceChildren(
+    new Option("手写卡片，或选取最近的发言…", ""),
+    ...recent.map((p, i) => new Option(p.who + " · " + p.text.slice(0, 38), i)),
+  );
+  source.onchange = () => {
+    const p = recent[source.value];
+    if (!p) return;
+    $("#labBody").value = p.text.slice(0, 160);
+    $("#labWhy").value = ("摘自 " + p.who + " 的发言").slice(0, 56);
+    $("#labOn").checked = false;
+    if (r.members.includes(p.who)) who.value = p.who;
+  };
+  async function change(ledgerEdit) {
+    if (id !== r.id || r.updated !== current()?.updated || !panel.open) return;
+    await act("ledger", { ledgerEdit, observed: r.updated });
+    panel.close();
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    change({
+      op: "add",
+      who: who.value,
+      key: $("#labKey").value,
+      body: $("#labBody").value,
+      reason: $("#labWhy").value,
+      kind: $("#labKind").value,
+      lane: $("#labLane").value,
+      on: $("#labOn").checked,
+    });
+  };
+  cards.replaceChildren();
+  const n = r.posts.slice(r.since).filter((p) => p.who === "你").length;
+  for (const a of r.ledger || []) {
+    const d = el("section"),
+      on = a.state === "on";
+    d.append(
+      el(
+        "small",
+        [
+          a.who || "全体",
+          a.lane === "chat" ? "聊天" : "书房",
+          a.kind,
+          "随成功请求发送 " + (a.uses || 0) + " 次",
+          on
+            ? "启用 · 剩 " + Math.max(0, 12 - n + a.start) + " 次"
+            : a.state === "old"
+              ? "旧版"
+              : "休眠",
+        ].join(" / "),
+      ),
+      el("h4", a.key),
+      el("div", a.body),
+    );
+    if (a.reason) d.append(el("p", a.reason));
+    if (a.state !== "old")
+      d.append(
+        btn(on ? "休眠" : "启用", () => {
+          if (on || confirm("允许向所选模型发送这张卡？回答可被本房间看到。"))
+            change({ op: on ? "sleep" : "wake", id: a.id });
+        }),
+      );
+    d.append(
+      btn("改写", () => {
+        if (a.who && !r.members.includes(a.who))
+          return alert("原成员已离开，请复制后另选收件人。");
+        who.value = a.who;
+        $("#labKind").value = a.kind;
+        $("#labLane").value = a.lane;
+        $("#labKey").value = a.key;
+        $("#labBody").value = a.body;
+        $("#labWhy").value = a.reason;
+        $("#labOn").checked = false;
+        $("#labBody").focus();
+      }),
+      btn("复制", () => navigator.clipboard.writeText(a.body)),
+      btn("删除", () => {
+        if (confirm("删除这张卡？旧版不会自动恢复。"))
+          change({ op: "remove", id: a.id });
+      }),
+    );
+    cards.append(d);
+  }
+  if (!cards.childElementCount) cards.textContent = "这个房间还没有记忆卡。";
+  panel.showModal();
+};

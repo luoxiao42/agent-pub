@@ -1,3 +1,4 @@
+import { type Entry, recall, rest } from "./ledger.ts";
 import { canContinue } from "./chat-process.ts";
 import { groupHistory, messageBody } from "./history.ts";
 import type { Photo } from "./photos.ts";
@@ -71,6 +72,7 @@ export function createRoom(
     members,
     profiles: defaults(),
     memory: "",
+    ledger: [] as Entry[],
     manuscript: undefined as { text: string; revision: number } | undefined,
     light: false,
     web: false,
@@ -360,6 +362,7 @@ export class Table {
   save: () => void;
   delay: number;
   context: (who: Agent) => number = () => 18000;
+  toolsEnabled = () => false;
   channel: (who: Agent) => Channel | undefined = () => undefined;
   quirkRandom = Math.random;
   quirkOffered = false;
@@ -442,8 +445,10 @@ export class Table {
     const side = !!photo || (!!channel && !r.direct && (r.free || r.group));
     // A one-shot lookup or photo may read published posts but never borrows
     // or replaces the plain text session. Linked DMs always rebuild context.
+    const selected: Entry[] = [];
+    const extra = this.toolsEnabled() ? "" : recall(r, who, selected);
     const isolated =
-      side || !!channel || !!r.sourceGroup || !!r.work || ephemeral;
+      !!extra || side || !!channel || !!r.sourceGroup || !!r.work || ephemeral;
     const geminiModel =
       who === "Gemini" ? this.geminiModel(!!photo) : undefined;
     const old = r.sessions[who];
@@ -509,6 +514,7 @@ export class Table {
         this.sourceGroup(),
         api && (normal || !!r.direct),
       ) +
+      extra +
       (ephemeral ? "" : this.aside(who)) +
       note +
       (route === "ask"
@@ -528,6 +534,7 @@ export class Table {
       frame,
     );
     signal.throwIfAborted();
+    for (const e of selected) e.uses = (e.uses ?? 0) + 1;
     const next: Session | undefined =
       !isolated && reply.id && !reply.truncated
         ? {
@@ -607,7 +614,13 @@ export class Table {
     if (r.direct && (members.length !== 1 || members[0] !== r.direct))
       throw Error("私聊成员不可更换");
     this.cancel();
+    if (
+      members.length !== r.members.length ||
+      members.some((m) => !r.members.includes(m))
+    )
+      for (const e of r.ledger ?? []) if (e.state === "on") e.state = "sleep";
     if (forget) {
+      r.ledger = [];
       r.since = r.posts.length;
       memory = "";
     }
@@ -776,6 +789,7 @@ export class Table {
       ...(feedback ? { article: feedback.article } : {}),
       ...(feedback?.studyTurn ? { studyTurn: feedback.studyTurn } : {}),
     });
+    rest(r);
     if (!budget || guest)
       return this.end(
         guest ? "手动转入，等待你接话" : "已记录，后续发言仍可读到",

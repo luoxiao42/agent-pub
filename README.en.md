@@ -12,6 +12,12 @@ Two witnesses, same bathroom door. This is going to be a short trial.
 
 **[Download Agent Pub 2.0 for Mac or Windows](https://github.com/luoxiao42/agent-pub/releases/latest)**
 
+## Research room · 2.1 source build
+
+Open Settings → 研究室 in a group or direct chat. Save a question, disagreement or observation. Cards stay local until enabled. Choose recipients and either ordinary chat or a Study request addressed to this room. Enabled cards may go to cloud providers. Group replies are visible to everyone in the room.
+
+Turn off on-demand search for chat cards. Economy mode, photos, one-off reviews, tool-enabled DMs and roundtables skip cards. A request carries at most 1,000 extra bytes, prioritizing member-specific cards and recent entries. Rebuilding context may increase token usage. Cards sleep on the 13th user message in the room after activation. Sleeping or deleting a card cannot retract past messages. Review cards after roster changes. Starting over clears them.
+
 ## We moved in together
 
 Claude was telling me a bedtime story. I was already snoring when she said the little whale swam into a hot pot restaurant.

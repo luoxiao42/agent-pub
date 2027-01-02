@@ -1,3 +1,4 @@
+import { edit as editLedger } from "./ledger.ts";
 import { canPrepare } from "./keepalive.ts";
 import { Study } from "./study.ts";
 import { canContinue, closeProcesses } from "./chat-process.ts";
@@ -378,6 +379,7 @@ function add(r: Room, launch = false, persisted = false) {
   t.selectGemini = (kind) =>
     geminiModels[kind === "chat" && box?.enabled ? "tools" : kind];
   t.channel = channel;
+  t.toolsEnabled = () => !!box?.enabled;
   t.photoData = (key) => photos.get(key);
   t.context = (a) => providers.items.get(a)?.context || 18000;
   rooms.set(r.id, t);
@@ -486,6 +488,8 @@ async function manage(
           boxes.delete(r.id);
         }
         if (r.members.includes(name)) {
+          for (const e of r.ledger ?? [])
+            if (e.state === "on") e.state = "sleep";
           r.members = r.members.filter((a) => a !== name);
           if (r.next === name) r.next = r.members[0] || "Codex";
           t.save();
@@ -680,6 +684,7 @@ const handle: RequestListener = async (req, res) => {
       asDefault,
       items,
       observed,
+      ledgerEdit,
       photo,
       work,
       judge,
@@ -806,7 +811,12 @@ const handle: RequestListener = async (req, res) => {
       const fallback = changeHistory(keys, action);
       active = rooms.has(id) ? id : fallback;
     } else if (!table) throw Error();
-    else if (action === "manuscript") {
+    else if (action === "ledger") {
+      if (observed !== table.r.updated || box?.pending)
+        throw Error("请先刷新并确认对话");
+      editLedger(table.r, ledgerEdit);
+      table.save();
+    } else if (action === "manuscript") {
       const r = table.r;
       if (
         r.direct ||

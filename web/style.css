@@ -3434,3 +3434,49 @@ body:has(#study.focused:not([hidden])) #privatePanel {
 .privateView.bookRequest .welcome::after {
   display: none;
 }
+#lab {
+  width: min(510px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+}
+#lab p,
+#labCards small {
+  font-size: 13px;
+  color: #74624f;
+  line-height: 1.6;
+}
+#labForm {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#labForm select {
+  max-width: 100%;
+}
+#labForm textarea {
+  margin: 0;
+}
+#labForm button {
+  background: #32584e;
+  color: white;
+  padding: 11px;
+}
+#labCards section {
+  background: #f6f3ec;
+  border-radius: 14px;
+  margin: 10px 0;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+#labCards h4 {
+  margin: 6px 0;
+}
+#labCards button {
+  font-size: 13px;
+  margin: 9px 5px 0 0;
+}
+#labHint {
+  background: #f4ecda;
+  border-radius: 9px;
+  padding: 10px;
+}
